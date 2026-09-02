@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from trinaxai_cli.agent.engine import AgentEngine, default_system_prompt
-from trinaxai_cli.agent.tools import (
+from trinaxai_agent.engine import AgentEngine, default_system_prompt
+from trinaxai_agent.tools import (
     DEFAULT_TOOLS,
     MAX_OUTPUT_CHARS,
     SandboxError,
