@@ -957,7 +957,10 @@ def _write_guarded(path: Path, entry: _GuardEntry) -> None:
         raise OSError(f"{path.parent} is not a real directory")
     if kind == "dir":
         path.mkdir(exist_ok=True)
-        os.chmod(path, mode, follow_symlinks=False)
+        if os.chmod in os.supports_follow_symlinks:
+            os.chmod(path, mode, follow_symlinks=False)
+        else:  # Windows: no lchmod semantics; ``path`` was just made a real directory under a verified parent
+            os.chmod(path, mode)
         return
     if kind == "link":
         os.symlink(str(payload), path)
