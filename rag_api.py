@@ -40,6 +40,9 @@ _STATE_ALIASES = {
 }
 
 
+_ALIAS_ORIGINALS: dict[str, tuple[object, object]] = {}
+
+
 class _CompatibilityModule(types.ModuleType):
     def __getattr__(self, name: str):
         state_name = _STATE_ALIASES.get(name)
@@ -53,7 +56,15 @@ class _CompatibilityModule(types.ModuleType):
     def __setattr__(self, name: str, value) -> None:
         state_name = _STATE_ALIASES.get(name)
         if state_name:
+            # Remember the engine-state value an alias override replaced so deleting the
+            # override restores it (pytest >= 9.2 undoes ``monkeypatch.setattr`` this way).
+            recorded = _ALIAS_ORIGINALS.get(name)
+            first_override = recorded is None or recorded[0] is not state
+            if first_override:
+                _ALIAS_ORIGINALS[name] = (state, getattr(state, state_name))
             setattr(state, state_name, value)
+            if not first_override and _ALIAS_ORIGINALS[name][1] is value:
+                _ALIAS_ORIGINALS.pop(name, None)
         elif hasattr(_runtime, name):
             setattr(_runtime, name, value)
         else:
@@ -62,7 +73,11 @@ class _CompatibilityModule(types.ModuleType):
     def __delattr__(self, name: str) -> None:
         state_name = _STATE_ALIASES.get(name)
         if state_name:
-            delattr(state, state_name)
+            recorded = _ALIAS_ORIGINALS.pop(name, None)
+            if recorded is not None:
+                setattr(recorded[0], state_name, recorded[1])
+            else:
+                delattr(state, state_name)
         elif hasattr(_runtime, name):
             delattr(_runtime, name)
         else:
