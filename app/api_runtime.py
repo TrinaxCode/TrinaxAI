@@ -52,6 +52,12 @@ for _module in _MODULES:
 _NAME_MODULES["ADMIN_TOKEN"] = (admin_auth,)
 _NAME_MODULES["ALLOW_LAN_SYSTEM"] = (admin_auth,)
 
+_MISSING = object()
+# What each facade override replaced, per name, so deleting the override puts the
+# real service attribute back. ``monkeypatch.undo()`` (pytest >= 9.2) restores a
+# proxy module with ``delattr`` and must never destroy the service attribute.
+_ORIGINALS: dict[str, list[tuple[types.ModuleType, object]]] = {}
+
 
 class _ServiceFacade(types.ModuleType):
     def __getattr__(self, name: str):
@@ -63,12 +69,29 @@ class _ServiceFacade(types.ModuleType):
     def __setattr__(self, name: str, value) -> None:
         modules = _NAME_MODULES.get(name)
         if modules:
+            originals = _ORIGINALS.get(name)
+            first_override = originals is None
+            if originals is None:
+                originals = [(module, getattr(module, name, _MISSING)) for module in modules]
+                _ORIGINALS[name] = originals
             for module in modules:
                 setattr(module, name, value)
+            if not first_override and all(original is value for _, original in originals):
+                # Set back to the original value (pytest < 9.2 undo): nothing left to restore.
+                _ORIGINALS.pop(name, None)
             return
         super().__setattr__(name, value)
 
     def __delattr__(self, name: str) -> None:
+        originals = _ORIGINALS.pop(name, None)
+        if originals is not None:
+            for module, original in originals:
+                if original is _MISSING:
+                    if hasattr(module, name):
+                        delattr(module, name)
+                else:
+                    setattr(module, name, original)
+            return
         modules = _NAME_MODULES.get(name)
         if modules:
             for module in modules:
