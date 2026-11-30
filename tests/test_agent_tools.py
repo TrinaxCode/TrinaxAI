@@ -834,3 +834,234 @@ def test_run_command_kills_the_group_only_when_it_is_sandboxed(monkeypatch, tmp_
     monkeypatch.setattr(agent_tools, "_command_sandbox", pretend_sandbox)
     _run_command(tmp_path, "true")
     assert flags == [True]
+
+
+class _WindowsPlatform:
+    """Stand-in for the ``sys`` module of ``trinaxai_agent.tools`` reporting Windows."""
+
+    platform = "win32"
+
+    def __getattr__(self, name: str):
+        import sys
+
+        return getattr(sys, name)
+
+
+def test_write_guarded_skips_posix_modes_on_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from trinaxai_agent import tools as real_tools
+
+    target = tmp_path / "config"
+    monkeypatch.setattr(real_tools, "sys", _WindowsPlatform())
+    monkeypatch.setattr(
+        real_tools.os, "fchmod", lambda *_a: pytest.fail("fchmod does not exist on Windows"), raising=False
+    )
+
+    real_tools._write_guarded(target, ("file", b"[core]\n", 0o600, 1))
+
+    assert target.read_bytes() == b"[core]\n"
+
+
+def test_process_group_runner_never_calls_killpg_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from trinaxai_agent import tools as real_tools
+
+    monkeypatch.setattr(real_tools, "sys", _WindowsPlatform())
+    monkeypatch.setattr(
+        real_tools.os, "killpg", lambda *_a: pytest.fail("killpg does not exist on Windows"), raising=False
+    )
+
+    code, out, err = real_tools._run_process_to_files([sys.executable, "-c", "print('ok')"], {})
+
+    assert (code, out.strip(), err) == (0, "ok", "")
+
+
+needs_posix = pytest.mark.skipif(__import__("os").name != "posix", reason="needs POSIX symlinks, FIFOs and file modes")
+
+
+@needs_posix
+def test_scan_guarded_records_symlinks_and_refuses_special_files(tmp_path: Path) -> None:
+    import os
+
+    target = tmp_path / "hooks"
+    target.mkdir()
+    os.symlink("pre-commit", target / "alias")
+    entries = agent_tools._scan_guarded(target)
+    assert entries["alias"][:2] == ("link", "pre-commit")
+
+    os.mkfifo(target / "pipe")
+    with pytest.raises(agent_tools._GitGuardError, match="not a regular file or directory"):
+        agent_tools._scan_guarded(target)
+
+
+def test_scan_guarded_refuses_metadata_that_is_too_large(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    target = tmp_path / "config"
+    target.write_bytes(b"x" * 64)
+    real_lstat = agent_tools.os.lstat
+
+    def huge_lstat(path, *args, **kwargs):
+        info = real_lstat(path, *args, **kwargs)
+        if str(path) != str(target):
+            return info
+        return types.SimpleNamespace(st_mode=info.st_mode, st_size=3_000_000, st_nlink=info.st_nlink)
+
+    monkeypatch.setattr(agent_tools.os, "lstat", huge_lstat)
+    with pytest.raises(agent_tools._GitGuardError, match="too large"):
+        agent_tools._scan_guarded(target)
+
+
+@needs_posix
+def test_write_guarded_recreates_symlinks(tmp_path: Path) -> None:
+    link = tmp_path / "alias"
+    agent_tools._write_guarded(link, ("link", "pre-commit", 0o777, 1))
+    assert link.is_symlink()
+    assert str(link.readlink()) == "pre-commit"
+
+
+def test_write_guarded_cleans_up_its_temporary_file_when_the_rename_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_replace(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(agent_tools.os, "replace", broken_replace)
+    with pytest.raises(OSError, match="disk full"):
+        agent_tools._write_guarded(tmp_path / "config", ("file", b"[core]\n", 0o600, 1))
+    assert list(tmp_path.iterdir()) == []
+
+
+@needs_posix
+def test_write_guarded_rejects_a_result_that_is_not_a_single_regular_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    real_replace = os.replace
+    target = tmp_path / "config"
+
+    def replace_then_link(src, dst):
+        real_replace(src, dst)
+        os.link(dst, tmp_path / "extra-name")  # a second name appears: the inode is shared
+
+    monkeypatch.setattr(agent_tools.os, "replace", replace_then_link)
+    with pytest.raises(OSError, match="could not be restored as a regular file"):
+        agent_tools._write_guarded(target, ("file", b"x", 0o600, 1))
+
+
+@needs_posix
+def test_git_guard_restore_replaces_a_directory_or_link_planted_over_a_file(tmp_path: Path) -> None:
+    import os
+
+    workspace = _repo_with_git_metadata(tmp_path)
+    config = workspace / ".git" / "config"
+    original = config.read_bytes()
+    snapshot = agent_tools._git_guard_snapshot(workspace)
+
+    config.unlink()
+    config.mkdir()  # a directory where the file was
+    (config / "inside").write_text("x", encoding="utf-8")
+    assert agent_tools._git_guard_restore(snapshot) == [str(config)]
+    assert config.read_bytes() == original
+
+    config.unlink()
+    os.symlink(tmp_path / "elsewhere", config)  # a symlink where the file was
+    assert agent_tools._git_guard_restore(snapshot) == [str(config)]
+    assert not config.is_symlink()
+    assert config.read_bytes() == original
+
+
+@needs_posix
+def test_git_guard_restore_replaces_a_file_or_link_planted_over_the_hooks_directory(tmp_path: Path) -> None:
+    import os
+    import shutil
+
+    workspace = _repo_with_git_metadata(tmp_path)
+    hooks = workspace / ".git" / "hooks"
+    snapshot = agent_tools._git_guard_snapshot(workspace)
+
+    shutil.rmtree(hooks)
+    hooks.write_text("a file instead of the hooks directory", encoding="utf-8")
+    assert agent_tools._git_guard_restore(snapshot) == [str(hooks)]
+    assert (hooks / "pre-commit").is_file()
+
+    shutil.rmtree(hooks)
+    os.symlink(tmp_path, hooks)
+    assert agent_tools._git_guard_restore(snapshot) == [str(hooks)]
+    assert not hooks.is_symlink()
+    assert (hooks / "pre-commit").is_file()
+
+
+class _MacPlatform:
+    platform = "darwin"
+
+    def __getattr__(self, name: str):
+        import sys
+
+        return getattr(sys, name)
+
+
+@needs_posix
+def test_kill_sandbox_leftovers_kills_only_the_commands_own_processes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import signal
+    import types
+
+    marker = "/tmp/trinaxai-cmd-abc"
+    killed: list[tuple[int, int]] = []
+    listings = iter(
+        [
+            f"  4242 /bin/sleep 99 TMPDIR={marker}\n  {os.getpid()} python TMPDIR={marker}\n  7 /bin/other\n",
+            "  7 /bin/other\n",  # second sweep: nothing left
+        ]
+    )
+    monkeypatch.setattr(agent_tools, "sys", _MacPlatform())
+    monkeypatch.setattr(agent_tools.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout=next(listings)))
+    monkeypatch.setattr(agent_tools.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(agent_tools.time, "sleep", lambda _s: None)
+
+    agent_tools._kill_sandbox_leftovers(marker)
+
+    assert killed == [(4242, signal.SIGKILL)]
+
+
+@needs_posix
+def test_kill_sandbox_leftovers_tolerates_ps_failing_and_vanished_processes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import types
+
+    monkeypatch.setattr(agent_tools, "sys", _MacPlatform())
+    monkeypatch.setattr(agent_tools.time, "sleep", lambda _s: None)
+
+    def no_ps(*_a, **_k):
+        raise OSError("ps unavailable")
+
+    monkeypatch.setattr(agent_tools.subprocess, "run", no_ps)
+    agent_tools._kill_sandbox_leftovers("marker")  # returns quietly
+
+    monkeypatch.setattr(agent_tools.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout="  4242 marker\n"))
+
+    def already_gone(pid, sig):
+        raise ProcessLookupError
+
+    monkeypatch.setattr(agent_tools.os, "kill", already_gone)
+    agent_tools._kill_sandbox_leftovers("marker")  # three sweeps, every kill raced and lost
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ("", "no git arguments were given"),
+        ("frobnicate", "is not available to the Agent"),
+        ("--exec-path=/x status", "put the git subcommand first"),
+    ],
+)
+def test_git_tool_rejects_unusable_arguments_before_touching_the_repository(
+    tmp_path: Path, args: str, expected: str
+) -> None:
+    result = agent_tools._git(tmp_path, args=args)
+    assert result.startswith("error: ") and expected in result
