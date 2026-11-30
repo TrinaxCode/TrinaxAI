@@ -126,7 +126,11 @@ async function main() {
     // The launcher must still run that folder's own uninstall script instead of claiming that
     // nothing is installed, so the leftover files can be removed.
     if (process.platform !== "win32") {
-      const leftover = path.join(root, "data", "trinaxai");
+      // Where the launcher looks for a managed install depends on the platform.
+      const leftover =
+        process.platform === "darwin"
+          ? path.join(root, "Library", "Application Support", "TrinaxAI")
+          : path.join(root, "data", "trinaxai");
       fs.mkdirSync(leftover, { recursive: true });
       fs.writeFileSync(path.join(leftover, ".trinaxai-managed"), "Managed by the TrinaxAI installer.\n");
       fs.writeFileSync(
@@ -136,7 +140,7 @@ async function main() {
       const kept = spawnSync(process.execPath, [BIN, "uninstall", "--yes", "--remove-app", "--remove-data"], { env, encoding: "utf8" });
       assert.equal(kept.status, 0, kept.stderr);
       assert.equal(fs.readFileSync(path.join(leftover, "received.txt"), "utf8"), "--yes\n--remove-app\n--remove-data\n");
-      assert.match(kept.stdout, /sus archivos siguen en .*trinaxai/);
+      assert.match(kept.stdout, /sus archivos siguen en .*trinaxai/i);
       assert.match(kept.stdout, /--remove-app --remove-data/);
       fs.writeFileSync(path.join(leftover, "wipe"), "");
       const wiped = spawnSync(process.execPath, [BIN, "uninstall", "--yes", "--remove-app"], { env, encoding: "utf8" });
