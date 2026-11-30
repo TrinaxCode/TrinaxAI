@@ -484,3 +484,59 @@ def test_trust_refreshed_certificate_points_linux_users_at_the_manual_step(tmp_p
     monkeypatch.setattr(network.shutil, "which", lambda _name: None)
     notes = network.trust_refreshed_certificate(tmp_path, False)
     assert notes and str(certificate) in notes[0]
+
+
+def test_trust_refreshed_certificate_installs_into_the_chromium_database_on_linux(tmp_path: Path, monkeypatch) -> None:
+    certificate = _certificate(tmp_path)
+    home = tmp_path / "home"
+    commands: list[list[str]] = []
+    monkeypatch.setattr(network.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(network.shutil, "which", lambda name: "/usr/bin/certutil" if name == "certutil" else None)
+    monkeypatch.setattr(network.Path, "home", staticmethod(lambda: home))
+    monkeypatch.setattr(network, "_run_quiet", lambda command, **_k: commands.append(command) or True)
+
+    notes = network.trust_refreshed_certificate(tmp_path, False)
+
+    database = home / ".pki" / "nssdb"
+    assert database.is_dir()
+    # A fresh database is created, any stale entry removed, then the new certificate added.
+    assert [c[3 if c[1] == "-d" else 0] for c in commands] == ["-N", "-D", "-A"]
+    assert str(certificate) in commands[-1]
+    assert notes and "Chrome/Chromium trust" in notes[0]
+
+
+def test_trust_refreshed_certificate_falls_back_to_the_manual_note_when_certutil_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    certificate = _certificate(tmp_path)
+    home = tmp_path / "home"
+    (home / ".pki" / "nssdb").mkdir(parents=True)
+    (home / ".pki" / "nssdb" / "cert9.db").write_bytes(b"")  # database already exists: no -N step
+    commands: list[list[str]] = []
+    monkeypatch.setattr(network.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(network.shutil, "which", lambda name: "/usr/bin/certutil" if name == "certutil" else None)
+    monkeypatch.setattr(network.Path, "home", staticmethod(lambda: home))
+    monkeypatch.setattr(network, "_run_quiet", lambda command, **_k: commands.append(command) or False)
+
+    notes = network.trust_refreshed_certificate(tmp_path, False)
+
+    assert [c[3] for c in commands] == ["-D", "-A"]
+    assert notes and str(certificate) in notes[0] and "Chrome/Chromium" not in notes[0]
+
+
+def test_run_quiet_reports_success_failure_and_missing_programs(monkeypatch) -> None:
+    assert network._run_quiet(["true"] if os.name == "posix" else ["cmd", "/c", "exit 0"], timeout=10) is True
+    assert network._run_quiet(["false"] if os.name == "posix" else ["cmd", "/c", "exit 1"], timeout=10) is False
+
+    def missing(*_a, **_k):
+        raise FileNotFoundError("no such program")
+
+    monkeypatch.setattr(network.subprocess, "run", missing)
+    assert network._run_quiet(["certutil"], timeout=1) is False
+
+
+def test_env_assignment_parser_ignores_blank_comment_and_keyless_lines() -> None:
+    for line in ("", "   ", "# comment", "no equals sign", " = value", "   =x"):
+        assert network._assignment(line) is None
+    assert network._assignment('  KEY = "quoted value"  ') == ("KEY", "quoted value")
+    assert network._assignment("export=1") == ("export", "1")
