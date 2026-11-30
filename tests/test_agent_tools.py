@@ -22,6 +22,10 @@ from trinaxai_cli.agent.tools import (
     normalize_tool_result,
 )
 
+needs_posix = pytest.mark.skipif(
+    __import__("os").name != "posix", reason="needs POSIX symlinks, FIFOs, process groups and /bin/sh"
+)
+
 
 def test_list_dir_rejects_an_accidentally_broad_root(tmp_path: Path) -> None:
     for index in range(201):
@@ -367,7 +371,7 @@ def test_seatbelt_argv_confines_the_command(monkeypatch, tmp_path: Path) -> None
     assert '(deny file-write-unlink (literal (param "GITDIR")))' in profile
     # The environment is built from scratch: private HOME/TMPDIR, nothing inherited from the host.
     environment = argv[2 : argv.index("/usr/bin/sandbox-exec")]
-    assert f"HOME={scratch.resolve()}/home" in environment
+    assert f"HOME={scratch.resolve() / 'home'}" in environment
     assert f"TMPDIR={scratch.resolve()}" in environment
     assert "PIP_NO_INDEX=1" in environment
     assert not any(item.startswith("SECRET_TOKEN=") for item in environment)
@@ -700,6 +704,7 @@ def test_git_guard_restore_refuses_a_parent_replaced_by_another_directory(tmp_pa
     assert (git_dir / "hooks" / "mine").read_text(encoding="utf-8") == "keep"
 
 
+@needs_posix
 def test_run_command_reports_when_the_git_metadata_could_not_be_verified(monkeypatch, tmp_path: Path) -> None:
     import contextlib
 
@@ -724,6 +729,7 @@ def test_git_guard_refuses_metadata_that_already_has_extra_links(tmp_path: Path)
         agent_tools._git_guard_snapshot(workspace)
 
 
+@needs_posix
 def test_run_command_puts_back_git_config_changed_during_the_command(monkeypatch, tmp_path: Path) -> None:
     import contextlib
 
@@ -771,6 +777,7 @@ def test_sandbox_leftovers_are_found_by_their_private_scratch_path() -> None:
     assert agent_tools._sandbox_leftover_pids(listing, scratch, own_pid=104) == [101, 103]
 
 
+@needs_posix
 def test_kill_group_signals_the_whole_group_even_when_the_command_ends_normally(monkeypatch, tmp_path: Path) -> None:
     import signal
 
@@ -787,6 +794,7 @@ def test_kill_group_signals_the_whole_group_even_when_the_command_ends_normally(
     assert len(sent) == 1 and sent[0][1] == signal.SIGKILL and sent[0][0] > 1
 
 
+@needs_posix
 def test_kill_group_does_not_wait_for_a_background_job_holding_the_output(monkeypatch, tmp_path: Path) -> None:
     import time
 
@@ -804,6 +812,7 @@ def test_kill_group_does_not_wait_for_a_background_job_holding_the_output(monkey
     assert len(sent) == 1
 
 
+@needs_posix
 def test_kill_group_timeout_keeps_the_output_written_so_far(monkeypatch, tmp_path: Path) -> None:
     import subprocess
 
@@ -874,9 +883,6 @@ def test_process_group_runner_never_calls_killpg_on_windows(monkeypatch: pytest.
     code, out, err = real_tools._run_process_to_files([sys.executable, "-c", "print('ok')"], {})
 
     assert (code, out.strip(), err) == (0, "ok", "")
-
-
-needs_posix = pytest.mark.skipif(__import__("os").name != "posix", reason="needs POSIX symlinks, FIFOs and file modes")
 
 
 @needs_posix
@@ -1065,3 +1071,24 @@ def test_git_tool_rejects_unusable_arguments_before_touching_the_repository(
 ) -> None:
     result = agent_tools._git(tmp_path, args=args)
     assert result.startswith("error: ") and expected in result
+
+
+def test_write_guarded_directory_falls_back_when_chmod_cannot_skip_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows has no ``follow_symlinks`` support for chmod; restoring a directory must still work."""
+    import os
+
+    monkeypatch.setattr(os, "supports_follow_symlinks", frozenset())
+    real_chmod = os.chmod
+
+    def strict_chmod(path, mode, **kwargs):
+        if "follow_symlinks" in kwargs:
+            raise NotImplementedError("chmod: follow_symlinks unavailable on this platform")
+        real_chmod(path, mode)
+
+    monkeypatch.setattr(agent_tools.os, "chmod", strict_chmod)
+
+    agent_tools._write_guarded(tmp_path / "hooks", ("dir", None, 0o700, 1))
+
+    assert (tmp_path / "hooks").is_dir()
