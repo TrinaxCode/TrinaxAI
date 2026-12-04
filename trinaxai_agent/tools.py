@@ -957,7 +957,10 @@ def _write_guarded(path: Path, entry: _GuardEntry) -> None:
         raise OSError(f"{path.parent} is not a real directory")
     if kind == "dir":
         path.mkdir(exist_ok=True)
-        os.chmod(path, mode, follow_symlinks=False)
+        if os.chmod in os.supports_follow_symlinks:
+            os.chmod(path, mode, follow_symlinks=False)
+        else:  # Windows: no lchmod semantics; ``path`` was just made a real directory under a verified parent
+            os.chmod(path, mode)
         return
     if kind == "link":
         os.symlink(str(payload), path)
@@ -967,7 +970,8 @@ def _write_guarded(path: Path, entry: _GuardEntry) -> None:
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(payload if isinstance(payload, bytes) else b"")
-            os.fchmod(handle.fileno(), mode)
+            if sys.platform != "win32":  # POSIX modes; the git guard only runs under the POSIX sandboxes
+                os.fchmod(handle.fileno(), mode)
         os.replace(temp, path)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
@@ -1315,8 +1319,11 @@ def _run_process_to_files(argv: list[str], kwargs: dict[str, Any]) -> tuple[int,
         except subprocess.TimeoutExpired:
             timed_out = True
         finally:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(proc.pid, signal.SIGKILL)
+            if sys.platform != "win32":  # only reached on POSIX (see _run_process); Windows has no process groups
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
             proc.wait()
         stdout, stderr = _read_captured(out_file), _read_captured(err_file)
     if timed_out:
