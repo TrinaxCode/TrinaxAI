@@ -79,6 +79,7 @@ def test_service_processes_pick_only_the_right_program_in_the_right_place(monkey
     assert sm._service_processes("trinaxai-frontend") == [(10, "node server.mjs")]
 
 
+@posix_only
 def test_macos_ps_paths_with_spaces_match_program_and_install(monkeypatch, tmp_path: Path) -> None:
     root = tmp_path / "Application Support" / "TrinaxAI"
     root.mkdir(parents=True)
