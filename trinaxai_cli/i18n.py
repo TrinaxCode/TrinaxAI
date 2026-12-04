@@ -870,6 +870,14 @@ def help_text(value: str, lang: str = "en") -> str:
         "Disable provider reasoning during research.": "Desactivar el razonamiento del proveedor durante la investigación.",
         "Show local service status.": "Mostrar el estado de los servicios locales.",
         "Start TrinaxAI local services.": "Iniciar los servicios locales de TrinaxAI.",
+        "Stop all TrinaxAI services, including the PWA.": "Detener todos los servicios de TrinaxAI, incluida la PWA.",
+        "Stop only the AI services and keep the PWA available.": "Detener solo los servicios de IA y mantener la PWA disponible.",
+        "Stop all services including the PWA (default; kept for compatibility).": (
+            "Detener todos los servicios, incluida la PWA (opción por defecto; mantenida por compatibilidad)."
+        ),
+        "Keep the local loopback recovery page running after stopping.": (
+            "Mantener activa la página local de recuperación tras detener los servicios."
+        ),
         "Stop AI services and keep them off after reboot.": "Detener los servicios de IA y mantenerlos apagados tras reiniciar.",
         "Also stop the PWA frontend.": "Detener también el frontend PWA.",
         "Restart TrinaxAI local services.": "Reiniciar los servicios locales de TrinaxAI.",

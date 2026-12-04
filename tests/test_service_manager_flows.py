@@ -761,3 +761,160 @@ def test_public_lifecycle_remaining_branches_and_text_status(monkeypatch, tmp_pa
     monkeypatch.setattr(sm, "status_all", lambda: [sm.ProcessState("rag_api", False, detail="down")])
     assert sm.main(["status", "--base-dir", str(tmp_path)]) == 0
     assert "stopped" in capsys.readouterr().out
+
+
+def test_systemd_backend_uses_user_bus_for_supervisor(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], **_kwargs):
+        calls.append(args)
+        if args[-2:] == ["--property=MainPID", "--value"] or "--property=MainPID" in args:
+            return _completed(0, stdout="4321\n")
+        return _completed(0)
+
+    monkeypatch.setattr(sm, "_run_systemctl", fake_run)
+    monkeypatch.setattr(sm, "_stop_by_name", lambda name: sm.ProcessState(name, False, detail="none"))
+    backend = sm._SystemdBackend()
+
+    started = backend.start(sm.SUPERVISOR_SERVICE, command=["python"])
+    status = backend.status(sm.SUPERVISOR_SERVICE)
+    stopped = backend.stop(sm.SUPERVISOR_SERVICE)
+
+    assert started.running is True
+    assert status.running is True and status.pid == 4321
+    assert stopped.running is False
+    assert calls == [
+        ["--user", "start", "trinaxai.service"],
+        ["--user", "is-active", "--quiet", "trinaxai.service"],
+        ["--user", "show", "trinaxai.service", "--property=MainPID", "--value"],
+        ["--user", "stop", "trinaxai.service"],
+    ]
+
+
+def test_privileged_wrapper_stop_all_reports_stopped_and_cleans_user_processes(monkeypatch, tmp_path: Path) -> None:
+    wrapper = tmp_path / "wrapper"
+    wrapper.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sm, "PRIVILEGED_LIFECYCLE_WRAPPER", wrapper)
+    monkeypatch.setattr(sm.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(sm.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(sm.os, "access", lambda *_args: True)
+    monkeypatch.setattr(sm.shutil, "which", lambda _name: "/usr/bin/sudo")
+    monkeypatch.setattr(sm.subprocess, "run", lambda *_args, **_kwargs: _completed(0, stdout="ok"))
+
+    elevated = sm._try_privileged_wrapper(str(tmp_path), "stop-all")
+    assert elevated is not None
+    assert elevated[0].running is False
+
+    # Hybrid setup: privileged wrapper stops root system units, while a user-launched
+    # PWA process is still alive and must also be stopped before port 3334 is free.
+    running = {sm.SUPERVISOR_SERVICE, sm.FRONTEND_SERVICE}
+    stopped_names: list[str] = []
+
+    def fake_stop(name: str) -> sm.ProcessState:
+        stopped_names.append(name)
+        running.discard(name)
+        return sm.ProcessState(name, False, detail="stopped")
+
+    def fake_status(name: str) -> sm.ProcessState:
+        return sm.ProcessState(name, name in running, detail="active" if name in running else "not found")
+
+    monkeypatch.setattr(sm, "_try_privileged_wrapper", lambda *_args: elevated)
+    monkeypatch.setattr(sm, "_set_ai_systemd_enabled", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(sm, "_backend", SimpleNamespace(stop=fake_stop, status=fake_status))
+    monkeypatch.setattr(sm, "_wait_port_free", lambda: sm.FRONTEND_SERVICE not in running)
+
+    items = sm.stop_all_for_base(str(tmp_path), start_recovery=False)
+    assert sm.SUPERVISOR_SERVICE in stopped_names
+    assert sm.FRONTEND_SERVICE in stopped_names
+    assert all(not item.running for item in items)
+
+
+def test_stop_all_without_recovery_stops_recovery_and_watch_stays_off(monkeypatch, tmp_path: Path) -> None:
+    stop_recovery_calls: list[str] = []
+    start_recovery_calls: list[str] = []
+    monkeypatch.setattr(sm, "_try_privileged_wrapper", lambda *_args: None)
+    monkeypatch.setattr(sm, "_set_ai_systemd_enabled", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(sm, "_backend", SimpleNamespace(stop=lambda name: sm.ProcessState(name, False)))
+    monkeypatch.setattr(sm, "_wait_port_free", lambda: True)
+    monkeypatch.setattr(
+        sm, "_stop_recovery", lambda base: stop_recovery_calls.append(base) or sm.ProcessState("recovery", False)
+    )
+    monkeypatch.setattr(
+        sm, "_start_recovery", lambda base: start_recovery_calls.append(base) or sm.ProcessState("recovery", True)
+    )
+
+    items = sm.stop_all_for_base(str(tmp_path), start_recovery=False)
+    assert stop_recovery_calls == [str(tmp_path)]
+    assert start_recovery_calls == []
+    assert all(item.name != "recovery" for item in items)
+
+    state = json.loads((tmp_path / "storage" / "service_state.json").read_text(encoding="utf-8"))
+    assert state["system_state"] == "stopped_by_user"
+    assert state["recovery_enabled"] is False
+
+    # Even if the user supervisor wakes up later, it must not resurrect recovery_server.
+    monkeypatch.setattr(sm, "_reap_zombie_children", lambda: None)
+    monkeypatch.setattr(sm, "_recovery_pid", lambda _base: None)
+    monkeypatch.setattr(sm.time, "sleep", lambda _seconds: None)
+    sm.watch(str(tmp_path), interval=5)
+    assert start_recovery_calls == []
+
+
+def test_frontend_process_patterns_match_serve_and_windows_paths(monkeypatch) -> None:
+    monkeypatch.setattr(sm.sys, "platform", "linux")
+    monkeypatch.setattr(sm, "_in_install", lambda _proc: True)
+    monkeypatch.setattr(sm, "_ancestors", lambda: set())
+    monkeypatch.setattr(
+        sm,
+        "_process_table",
+        lambda: [
+            sm._Proc(101, ("npm", "run", "serve")),
+            sm._Proc(102, ("node", "/opt/trinaxai/chat-pwa/server.mjs")),
+        ],
+    )
+    pids = [pid for pid, _pattern in sm._service_processes(sm.FRONTEND_SERVICE)]
+    assert pids == [101, 102]
+    assert "chat-pwa\\server.mjs" in sm.PROCESS_PATTERNS[sm.FRONTEND_SERVICE]
+
+
+def test_launchctl_stop_falls_back_to_bootout_when_unload_fails(monkeypatch, tmp_path: Path) -> None:
+    label = "com.trinaxcode.trinaxai"
+    plist = tmp_path / "Library" / "LaunchAgents" / f"{label}.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sm.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(sm.os, "getuid", lambda: 501, raising=False)
+    monkeypatch.setattr(sm, "_process_table", lambda: [])
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs):
+        calls.append(cmd)
+        return _completed(1 if "unload" in cmd else 0)
+
+    monkeypatch.setattr(sm.subprocess, "run", fake_run)
+    backend = sm._LaunchctlBackend()
+    assert backend.stop(sm.SUPERVISOR_SERVICE).running is False
+    assert calls == [
+        [sm._LAUNCHCTL, "unload", str(plist)],
+        [sm._LAUNCHCTL, "bootout", "gui/501", str(plist)],
+    ]
+
+
+def test_windows_stop_matches_production_pwa_and_skips_self_and_parent(monkeypatch) -> None:
+    monkeypatch.setattr(sm.sys, "platform", "win32")
+    monkeypatch.setattr(sm, "_windows_no_window_kwargs", lambda: {})
+    monkeypatch.setattr(sm.os, "getpid", lambda: 4242)
+    monkeypatch.setattr(sm.os, "getppid", lambda: 1313)
+    scripts: list[str] = []
+
+    def fake_run(cmd: list[str], **_kwargs):
+        scripts.append(cmd[-1])
+        return _completed(0)
+
+    monkeypatch.setattr(sm.subprocess, "run", fake_run)
+    assert sm._stop_by_name(sm.FRONTEND_SERVICE).running is False
+    assert scripts
+    assert "chat-pwa\\server.mjs" in scripts[0]
+    assert "$_.ProcessId -ne 4242" in scripts[0]
+    assert "$_.ProcessId -ne 1313" in scripts[0]

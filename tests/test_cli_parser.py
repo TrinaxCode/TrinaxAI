@@ -51,9 +51,15 @@ class CLIParserTests(unittest.TestCase):
 
     def test_service_commands_parse_yes_flag(self) -> None:
         stop = _build_parser().parse_args(["stop", "--yes"])
+        stop_ai_only = _build_parser().parse_args(["stop", "--ai-only"])
+        stop_recovery = _build_parser().parse_args(["stop", "--recovery"])
         restart = _build_parser().parse_args(["restart", "-y"])
         network = _build_parser().parse_args(["network", "refresh", "--yes"])
         self.assertTrue(stop.yes)
+        self.assertFalse(stop.ai_only)
+        self.assertFalse(stop.recovery)
+        self.assertTrue(stop_ai_only.ai_only)
+        self.assertTrue(stop_recovery.recovery)
         self.assertTrue(restart.yes)
         self.assertEqual(network.network_command, "refresh")
         self.assertTrue(network.yes)

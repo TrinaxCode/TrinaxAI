@@ -70,7 +70,8 @@ trinaxai config
 trinaxai doctor
 trinaxai version
 trinaxai stop
-trinaxai stop --all
+trinaxai stop --ai-only
+trinaxai stop --recovery
 trinaxai network
 trinaxai network refresh
 trinaxai network off
@@ -82,9 +83,11 @@ trinaxai uninstall
 `--no-thinking` es el inverso de `--thinking`. El mapa muestra la forma común;
 ejecuta `trinaxai COMANDO --help` para ver cada opción y su valor predeterminado.
 
-`trinaxai stop --all` detiene la PWA y el resto de la pila, y deja solo la
-página de recuperación por loopback en `https://localhost:3334`; la LAN
-permanece cerrada hasta iniciar TrinaxAI desde esa página local.
+`trinaxai stop` detiene toda la pila de TrinaxAI, incluida la PWA, el
+supervisor y el servidor local de recuperación. Usa `--ai-only` para detener solo
+los servicios de IA manteniendo la PWA disponible, o `--recovery` para dejar
+solo la página de recuperación por loopback en `https://localhost:3334` mientras
+la LAN permanece cerrada. `--all` sigue aceptándose por compatibilidad.
 
 Usa `--append` solo cuando los archivos fuente eliminados deban seguir
 indexados. Cada raíz tiene un `source_id` estable e independiente, así que
@@ -167,8 +170,9 @@ El watcher requiere `watchdog`, incluido en las dependencias de servidor. La exp
 trinaxai status
 trinaxai start
 trinaxai restart
-trinaxai stop            # mantiene la PWA disponible
-trinaxai stop --all      # también detiene la PWA
+trinaxai stop            # detiene todo, incluida la PWA
+trinaxai stop --ai-only  # detiene solo la IA y mantiene la PWA disponible
+trinaxai stop --recovery # detiene la PWA y deja la página local de recuperación
 trinaxai models
 trinaxai config
 trinaxai doctor
@@ -177,9 +181,10 @@ trinaxai update
 trinaxai uninstall
 ```
 
-`trinaxai stop --all` detiene la PWA y el resto de la pila; después solo queda
-la página de recuperación por loopback en `https://localhost:3334`. La LAN
-permanece cerrada hasta iniciar TrinaxAI desde esa página local.
+`trinaxai stop` detiene la PWA y el resto de la pila por completo (incluido el
+servidor de recuperación). Usa `--ai-only` si quieres dejar la PWA encendida, o
+`--recovery` si deseas mantener solo la página de recuperación por loopback en
+`https://localhost:3334` con la LAN cerrada hasta iniciar TrinaxAI de nuevo.
 
 Consulta `trinaxai update --help` y `trinaxai uninstall --help` antes de automatizar mantenimiento. `uninstall --purge` puede eliminar datos, modelos, certificados y Ollama.
 

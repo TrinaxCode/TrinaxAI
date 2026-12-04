@@ -79,6 +79,29 @@ def test_service_processes_pick_only_the_right_program_in_the_right_place(monkey
     assert sm._service_processes("trinaxai-frontend") == [(10, "node server.mjs")]
 
 
+def test_macos_ps_paths_with_spaces_match_program_and_install(monkeypatch, tmp_path: Path) -> None:
+    root = tmp_path / "Application Support" / "TrinaxAI"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(sm, "PROJECT_ROOT_RESOLVED", root)
+    monkeypatch.setattr(sm.sys, "platform", "darwin")
+    monkeypatch.setattr(sm, "_process_cwd", lambda _pid: None)
+    monkeypatch.setattr(sm, "_ancestors", lambda: set())
+
+    # On macOS, `ps -axo pid=,command=` joins argv with spaces without quotes,
+    # so `shlex.split` splits `Application Support` across two argv tokens.
+    python_path = str(root / ".venv" / "bin" / "python")
+    manager_path = str(root / "service_manager.py")
+    table = [
+        _proc(101, *f"{python_path} {manager_path} watch --base-dir {root}".split()),
+        _proc(102, *f"{python_path} -m uvicorn app.main:app --port 3333".split()),
+        _proc(103, "/usr/bin/vim", *f"{manager_path} watch".split()),
+    ]
+    monkeypatch.setattr(sm, "_process_table", lambda: table)
+
+    assert sm._service_processes("trinaxai-supervisor") == [(101, "service_manager.py watch")]
+    assert sm._service_processes("rag_api") == [(102, "uvicorn app.main:app")]
+
+
 def test_only_a_running_ollama_server_counts_not_its_clients(monkeypatch) -> None:
     monkeypatch.setattr(sm.sys, "platform", "linux")  # the POSIX lookup, whatever runs the tests
     table = [

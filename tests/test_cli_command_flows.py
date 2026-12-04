@@ -207,29 +207,35 @@ def test_models_survives_ollama_outage_and_marks_missing_recommendations(monkeyp
 
 
 def test_service_commands_confirm_and_forward_actions(monkeypatch, ui) -> None:
-    actions: list[tuple[str, int]] = []
+    actions: list[tuple[str, int, list[str] | None]] = []
     monkeypatch.setattr(
         start._system,
         "run_service_action",
-        lambda action, _ui, timeout: actions.append((action, timeout)) or 0,
+        lambda action, _ui, timeout, extra_args=None: actions.append((action, timeout, extra_args)) or 0,
     )
     monkeypatch.setattr(status._system, "service_state", lambda: {"ai_enabled": True})
     ui.confirm.return_value = False
 
     assert start.run(SimpleNamespace(), None, ui, None) == 0
     assert restart.run(SimpleNamespace(yes=False), None, ui, None) == 0
-    assert stop.run(SimpleNamespace(yes=False, all=False), None, ui, None) == 0
+    assert stop.run(SimpleNamespace(yes=False, all=False, ai_only=False, recovery=False), None, ui, None) == 0
     assert status.run(SimpleNamespace(), None, ui, None) == 0
 
     ui.confirm.return_value = True
     assert restart.run(SimpleNamespace(yes=False), None, ui, None) == 0
-    assert stop.run(SimpleNamespace(yes=True, all=True), None, ui, None) == 0
+    assert stop.run(SimpleNamespace(yes=True, all=False, ai_only=False, recovery=False), None, ui, None) == 0
+    assert stop.run(SimpleNamespace(yes=True, all=True, ai_only=False, recovery=False), None, ui, None) == 0
+    assert stop.run(SimpleNamespace(yes=True, all=False, ai_only=True, recovery=False), None, ui, None) == 0
+    assert stop.run(SimpleNamespace(yes=True, all=False, ai_only=False, recovery=True), None, ui, None) == 0
     assert actions == [
-        ("start", 180),
-        ("status", 30),
-        ("stop-ai", 180),
-        ("start-ai", 180),
-        ("stop-all", 180),
+        ("start", 180, None),
+        ("status", 30, None),
+        ("stop-ai", 180, None),
+        ("start-ai", 180, None),
+        ("stop-all", 180, ["--no-recovery"]),
+        ("stop-all", 180, ["--no-recovery"]),
+        ("stop-ai", 180, None),
+        ("stop-all", 180, None),
     ]
 
 
