@@ -882,6 +882,7 @@ def test_launchctl_stop_falls_back_to_bootout_when_unload_fails(monkeypatch, tmp
     plist = tmp_path / "Library" / "LaunchAgents" / f"{label}.plist"
     plist.parent.mkdir(parents=True)
     plist.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sm.sys, "platform", "darwin")
     monkeypatch.setattr(sm.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(sm.os, "getuid", lambda: 501, raising=False)
     monkeypatch.setattr(sm, "_process_table", lambda: [])
