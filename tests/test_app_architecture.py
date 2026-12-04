@@ -138,3 +138,71 @@ def test_legacy_facade_handles_unknown_attribute_mutations() -> None:
         assert getattr(facade, name) == "value"
     finally:
         facade.__delattr__(name)
+
+
+def test_facade_delete_after_override_restores_the_real_attribute() -> None:
+    """pytest >= 9.2 undoes ``monkeypatch.setattr`` on a proxy module with ``delattr``.
+
+    The legacy facades must restore what they overrode instead of deleting the
+    real service attribute (or the engine state field behind an alias).
+    """
+    import rag_api
+    from app.services import memory_service
+
+    original_load = memory_service._memory_load
+    rag_api._memory_load = lambda: {"memories": []}
+    assert memory_service._memory_load is not original_load
+    del rag_api._memory_load
+    assert memory_service._memory_load is original_load
+    assert rag_api._memory_load is original_load
+
+    original_lock = state.index_jobs_lock
+    rag_api._index_jobs_lock = object()
+    assert state.index_jobs_lock is not original_lock
+    del rag_api._index_jobs_lock
+    assert state.index_jobs_lock is original_lock
+    assert rag_api._index_jobs_lock is original_lock
+
+
+def test_facade_setattr_back_to_the_original_leaves_nothing_to_restore() -> None:
+    import rag_api
+    from app.services import memory_service
+
+    original_load = memory_service._memory_load
+    rag_api._memory_load = lambda: {}
+    rag_api._memory_load = original_load  # what pytest < 9.2 does on undo
+    assert memory_service._memory_load is original_load
+    # An explicit delete is now a real delete again, not a stale restore.
+    del rag_api._memory_load
+    assert not hasattr(memory_service, "_memory_load")
+    memory_service._memory_load = original_load
+
+
+def test_facade_override_with_the_same_value_is_still_restored_by_delete() -> None:
+    import rag_api
+    from app.security import admin_auth
+
+    original = admin_auth.ALLOW_LAN_SYSTEM
+    rag_api.ALLOW_LAN_SYSTEM = original  # e.g. monkeypatch.setattr(rag_api, "ALLOW_LAN_SYSTEM", False)
+    del rag_api.ALLOW_LAN_SYSTEM
+    assert admin_auth.ALLOW_LAN_SYSTEM is original
+
+
+def test_facade_delete_removes_an_attribute_the_override_created() -> None:
+    import app.api_runtime as facade
+    from app.services import memory_service
+
+    name = "_test_facade_created_attribute"
+    assert not hasattr(memory_service, name)
+    facade._NAME_MODULES[name] = (memory_service,)
+    try:
+        facade.__setattr__(name, "temporary")
+        assert getattr(memory_service, name) == "temporary"
+        facade.__delattr__(name)
+        assert not hasattr(memory_service, name)
+        # Deleting again, with nothing recorded and nothing set, is a harmless no-op.
+        facade.__delattr__(name)
+    finally:
+        facade._NAME_MODULES.pop(name, None)
+        facade._ORIGINALS.pop(name, None)
+        memory_service.__dict__.pop(name, None)

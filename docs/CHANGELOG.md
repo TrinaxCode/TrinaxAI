@@ -18,12 +18,15 @@ All notable changes to TrinaxAI are documented here. This project follows the
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-11-30
+
 ### Added
 
 - The Agent's terminal now works on macOS. It runs each command in a networkless Seatbelt sandbox (`sandbox-exec`, built into macOS), the counterpart of bubblewrap on Linux: only the workspace and a private temporary folder are writable, the home folder, `/Applications` and `/etc` are not readable, there is no network, Apple Events and most system services are unreachable, and `.git/config`, `.git/hooks` and the `.git` directory itself are read-only. Before, the tool was switched off on macOS and the model answered that `run_command` was not registered. `trinaxai doctor` reports the sandbox in use, and the terminal still fails closed if `sandbox-exec` is missing or blocked. Seatbelt protects paths by name and has no process namespace, so both gaps are closed outside the profile: the host records `.git/config` and `.git/hooks` before each command and restores them, on a new file, if the command changed them (for example through a hard link), refusing to run while they already have extra links; and every background process of the command is killed when it ends. A daemon that detaches into its own session and also clears its environment can still outlive the command, although it stays confined by the profile (no network, writes only to the workspace).
 
 ### Fixed
 
+- On Windows, restoring a protected directory of the Agent's git-metadata guard no longer fails (`os.chmod` has no `follow_symlinks` there), and the Windows type check and test suite run again in CI: POSIX-only calls are guarded and POSIX-only tests are skipped on Windows. The legacy `rag_api` facade also no longer deletes real service state when a test framework undoes a patch (found with pytest 9.2).
 - `trinaxai uninstall` can finish the job. After a default uninstall (which keeps the source, the data and the `.env`) the launcher answered "Nothing to uninstall" because the runtime was gone, so the rest could only be deleted by hand; it now runs the folder's own uninstall script. Removing the application also deletes the lifecycle scripts and the empty folders it used to leave behind, a keychain certificate that macOS will not delete without your approval is reported instead of ignored, `--dry-run` shows what the flags you passed would remove, and the final message says whether files were kept.
 - Spoken replies on macOS no longer use a joke voice: with the built-in speech engine the first English voice alphabetically is "Albert", whose audio is hardly intelligible. Natural voices (Samantha, Alex, Daniel, Paulina, Monica…) are now preferred and the novelty ones only used when nothing else matches.
 - On macOS the Agent's terminal no longer hangs for two minutes when a command starts a background job (`cmd &`): output is captured in temporary files, so the call ends with the command itself and the job is killed.
