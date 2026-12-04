@@ -18,13 +18,15 @@ el formato de [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Sin publicar]
 
-## [1.5.0] — 2026-11-30
+## [1.5.0] — 2026-12-04
 
 ### Añadido
 
 - La terminal del Agente ya funciona en macOS. Cada comando se ejecuta en un sandbox Seatbelt sin red (`sandbox-exec`, incluido en macOS), el equivalente de bubblewrap en Linux: solo el workspace y una carpeta temporal privada son escribibles, la carpeta personal, `/Applications` y `/etc` no se pueden leer, no hay red, los Apple Events y casi todos los servicios del sistema son inalcanzables, y `.git/config`, `.git/hooks` y el propio directorio `.git` son de solo lectura. Antes la herramienta estaba apagada en macOS y el modelo respondía que `run_command` no estaba registrado. `trinaxai doctor` indica el sandbox en uso, y la terminal sigue fallando cerrada si falta `sandbox-exec` o está bloqueado. Seatbelt protege rutas por nombre y no tiene espacio de procesos propio, así que ambos huecos se cierran fuera del perfil: el host guarda `.git/config` y `.git/hooks` antes de cada comando y los restaura, en un archivo nuevo, si el comando los cambió (por ejemplo con un hard link), y se niega a ejecutar mientras tengan enlaces extra; y todos los procesos en segundo plano del comando se matan al terminar. Un demonio que se separe en su propia sesión y además borre su entorno aún puede sobrevivir al comando, aunque sigue confinado por el perfil (sin red, escritura solo en el workspace).
 
 ### Corregido
+
+- `trinaxai stop` ahora apaga toda la pila de TrinaxAI por defecto — incluida la PWA, el supervisor de usuario y el servidor local de recuperación — en Linux, macOS y Windows (`--ai-only` mantiene la PWA activa, `--recovery` deja la página local de recuperación y `--all` sigue aceptándose por compatibilidad). En Linux las unidades de usuario (`trinaxai.service`) se detienen con `systemctl --user`, las instalaciones híbridas limpian procesos sobrevivientes de usuario y `stop-all` informa correctamente el estado detenido; en macOS la detección de procesos soporta espacios en `~/Library/Application Support/TrinaxAI` y hace fallback a `launchctl bootout`; en Windows se detecta `chat-pwa\server.mjs` en producción excluyendo los PID de la propia CLI y del supervisor.
 
 - En Windows, restaurar un directorio protegido por el guard de metadatos git del Agente ya no falla (`os.chmod` no admite `follow_symlinks` allí), y la comprobación de tipos y los tests de Windows vuelven a ejecutarse en CI: las llamadas solo POSIX están protegidas y los tests solo POSIX se omiten en Windows. La fachada heredada `rag_api` tampoco borra ya estado real de los servicios cuando un framework de tests deshace un parche (detectado con pytest 9.2).
 - `trinaxai uninstall` ya puede terminar el trabajo. Tras una desinstalación por defecto (que conserva el código, los datos y el `.env`) el lanzador respondía «No hay nada que desinstalar» porque el entorno ya no existía, y el resto solo se podía borrar a mano; ahora ejecuta el script de desinstalación de esa carpeta. Al quitar la aplicación también se borran los scripts del ciclo de vida y las carpetas vacías que antes quedaban, un certificado del llavero que macOS no borra sin tu aprobación se avisa en lugar de ignorarse, `--dry-run` muestra lo que borrarían las opciones indicadas y el mensaje final dice si se conservaron archivos.
