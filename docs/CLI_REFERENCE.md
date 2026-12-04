@@ -70,7 +70,8 @@ trinaxai config
 trinaxai doctor
 trinaxai version
 trinaxai stop
-trinaxai stop --all
+trinaxai stop --ai-only
+trinaxai stop --recovery
 trinaxai network
 trinaxai network refresh
 trinaxai network off
@@ -82,9 +83,11 @@ trinaxai uninstall
 `--no-thinking` is the inverse of `--thinking`. The command map shows the
 common shape; run `trinaxai COMMAND --help` for every flag and default.
 
-`trinaxai stop --all` stops the PWA and the rest of the stack, then leaves only
-the loopback recovery page at `https://localhost:3334`; LAN access stays closed
-until TrinaxAI is started from that local page.
+`trinaxai stop` stops the entire TrinaxAI stack, including the PWA, supervisor,
+and loopback recovery server. Pass `--ai-only` to stop only the AI services
+while keeping the PWA available, or `--recovery` to keep the local recovery page
+at `https://localhost:3334` while LAN access stays closed. `--all` is still
+accepted as an alias of the default full stop.
 
 Use `--append` only when deleted source files should remain indexed. Each root
 has an independent stable `source_id`, so syncing another root into the same
@@ -169,7 +172,8 @@ trinaxai status
 trinaxai start
 trinaxai restart
 trinaxai stop
-trinaxai stop --all
+trinaxai stop --ai-only
+trinaxai stop --recovery
 trinaxai models
 trinaxai config
 trinaxai doctor
@@ -178,9 +182,10 @@ trinaxai update
 trinaxai uninstall
 ```
 
-`trinaxai stop --all` stops the PWA and the rest of the stack. Only the local
-recovery page remains at `https://localhost:3334`, and LAN access stays closed
-until TrinaxAI starts again.
+`trinaxai stop` stops the PWA and the rest of the stack completely (including
+the loopback recovery server). Pass `--ai-only` to keep the PWA running, or
+`--recovery` to leave only the local recovery page at `https://localhost:3334`
+with LAN access closed until TrinaxAI starts again.
 
 Read `trinaxai update --help` and `trinaxai uninstall --help` before automating
 maintenance. `uninstall --purge` can remove data, models, certificates, and

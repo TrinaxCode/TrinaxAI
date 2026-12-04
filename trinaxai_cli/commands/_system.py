@@ -22,15 +22,22 @@ def service_manager() -> Path:
     return root / "service_manager.py" if root else Path("service_manager.py")
 
 
-def run_service_action(action: str, ui: Any, *, timeout: int = 120) -> int:
+def run_service_action(
+    action: str,
+    ui: Any,
+    *,
+    timeout: int = 120,
+    extra_args: list[str] | None = None,
+) -> int:
     root = project_root()
     script = service_manager()
     if root is None or not script.is_file():
         ui.error("Cannot locate the TrinaxAI installation. Set TRINAXAI_HOME or run the installer again.")
         return 1
     try:
+        cmd = [sys.executable, str(script), action, "--base-dir", str(root), *(extra_args or ())]
         proc = run_process_group(
-            [sys.executable, str(script), action, "--base-dir", str(root)],
+            cmd,
             cwd=str(root),
             text=True,
             capture_output=True,

@@ -84,6 +84,7 @@ SYSTEMD_SERVICE_ALIASES = {
     "trinaxai-frontend": ["trinaxai-frontend.service"],
     "trinaxai-supervisor": ["trinaxai.service"],
 }
+USER_SYSTEMD_SERVICES = frozenset({"trinaxai-supervisor"})
 SERVICE_DISPLAY_NAMES = {
     "ollama": "Ollama",
     "rag_api": "TrinaxAI RAG API",
@@ -101,6 +102,12 @@ PRIVILEGED_LIFECYCLE_WRAPPER = Path("/usr/local/libexec/trinaxai/trinaxai-lifecy
 
 def _systemd_units(name: str) -> list[str]:
     return SYSTEMD_SERVICE_ALIASES.get(name, [f"{name}.service"])
+
+
+def _systemctl_unit_args(name: str, args: list[str]) -> list[str]:
+    if name in USER_SYSTEMD_SERVICES:
+        return ["--user", *args]
+    return args
 
 
 # The background supervisor must never pop a desktop polkit dialog: nobody asked
@@ -156,7 +163,7 @@ class _SystemdBackend(_Backend):
     ) -> ProcessState:
         try:
             for svc in _systemd_units(name):
-                result = _run_systemctl(["start", svc], timeout=30)
+                result = _run_systemctl(_systemctl_unit_args(name, ["start", svc]), timeout=30)
                 if result.returncode == 0:
                     return ProcessState(name=name, running=True, detail=f"started via systemd ({svc})")
         except (
@@ -172,7 +179,7 @@ class _SystemdBackend(_Backend):
         stopped: list[str] = []
         try:
             for svc in _systemd_units(name):
-                result = _run_systemctl(["stop", svc], timeout=30)
+                result = _run_systemctl(_systemctl_unit_args(name, ["stop", svc]), timeout=30)
                 if result.returncode == 0:
                     stopped.append(svc)
         except (
@@ -193,11 +200,11 @@ class _SystemdBackend(_Backend):
         # Try systemd first
         try:
             for svc in _systemd_units(name):
-                r = _run_systemctl(["is-active", "--quiet", svc], timeout=5)
+                r = _run_systemctl(_systemctl_unit_args(name, ["is-active", "--quiet", svc]), timeout=5)
                 if r.returncode == 0:
                     pid = None
                     pid_result = _run_systemctl(
-                        ["show", svc, "--property=MainPID", "--value"],
+                        _systemctl_unit_args(name, ["show", svc, "--property=MainPID", "--value"]),
                         timeout=5,
                     )
                     try:
@@ -256,12 +263,19 @@ class _LaunchctlBackend(_Backend):
         label = _launchctl_label(name)
         plist = Path.home() / f"Library/LaunchAgents/{label}.plist"
         if plist.exists():
-            subprocess.run(
+            unload = subprocess.run(
                 [_LAUNCHCTL, "unload", str(plist)],
                 timeout=10,
                 capture_output=True,
                 text=True,
             )
+            if unload.returncode != 0 and hasattr(os, "getuid"):
+                subprocess.run(
+                    [_LAUNCHCTL, "bootout", f"gui/{os.getuid()}", str(plist)],
+                    timeout=10,
+                    capture_output=True,
+                    text=True,
+                )
         return _stop_by_name(name)
 
     def status(self, name: str) -> ProcessState:
@@ -374,10 +388,38 @@ def _install_prefix() -> str:
 
 def _in_install(proc: _Proc) -> bool:
     prefix = _install_prefix()
-    if any(prefix in arg or arg == prefix.rstrip(os.sep) for arg in proc.argv):
+    root = prefix.rstrip(os.sep)
+    if any(prefix in arg or arg == root for arg in proc.argv):
+        return True
+    line = " ".join(proc.argv)
+    if (
+        prefix in line
+        or line == root
+        or line.startswith(root + " ")
+        or f" {root} " in line
+        or line.endswith(f" {root}")
+    ):
         return True
     cwd = _process_cwd(proc.pid)
     return bool(cwd) and (cwd + os.sep).startswith(prefix)
+
+
+def _matches_program(proc: _Proc, programs: tuple[str, ...]) -> bool:
+    if _program_name(proc.argv) in programs:
+        return True
+    # Off Linux, `ps -axo pid=,command=` joins argv with spaces and no quoting,
+    # so executables under paths with spaces (e.g. macOS Application Support)
+    # get split across tokens. Reconstruct leading path segments until a flag.
+    if proc.argv and proc.argv[0].startswith("/"):
+        prefix = _install_prefix()
+        candidate = proc.argv[0]
+        for token in proc.argv[1:8]:
+            if token.startswith("-"):
+                break
+            candidate = f"{candidate} {token}"
+            if _program_name((candidate,)) in programs and (candidate.startswith(prefix) or os.path.isfile(candidate)):
+                return True
+    return False
 
 
 def _ancestors() -> set[int]:
@@ -411,7 +453,7 @@ def _service_processes(name: str) -> list[tuple[int, str]]:
         pattern = next((candidate for candidate in patterns if candidate in line), None)
         if pattern is None:
             continue
-        if programs is not None and _program_name(proc.argv) not in programs:
+        if programs is not None and not _matches_program(proc, programs):
             continue
         if name == "ollama":
             # The server, not a client such as `ollama run`. Ownership of a server we did
@@ -441,6 +483,10 @@ def _process_alive(pid: int) -> bool:
     return True
 
 
+def _windows_pid_guard() -> str:
+    return f"$_.ProcessId -ne $PID -and $_.ProcessId -ne {os.getpid()} -and $_.ProcessId -ne {os.getppid()}"
+
+
 # ── Shared helpers ─────────────────────────────────────────────────
 def _pgrep_status(name: str) -> ProcessState:
     """Check if a process with *name* in its command line is running."""
@@ -452,7 +498,7 @@ def _pgrep_status(name: str) -> ProcessState:
             )
             script = (
                 "Get-CimInstance Win32_Process | "
-                f"Where-Object {{ $_.ProcessId -ne $PID -and $_.CommandLine -and ({escaped}) }} | "
+                f"Where-Object {{ {_windows_pid_guard()} -and $_.CommandLine -and ({escaped}) }} | "
                 "Select-Object -First 1 -ExpandProperty ProcessId"
             )
             r = subprocess.run(
@@ -496,7 +542,7 @@ def _stop_by_name(name: str) -> ProcessState:
         )
         script = (
             "Get-CimInstance Win32_Process | "
-            f"Where-Object {{ $_.ProcessId -ne $PID -and $_.CommandLine -and ({escaped}) }} | "
+            f"Where-Object {{ {_windows_pid_guard()} -and $_.CommandLine -and ({escaped}) }} | "
             "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
         )
         subprocess.run(
@@ -631,11 +677,14 @@ PROCESS_PATTERNS = {
     "rag_api": ["uvicorn app.main:app", "uvicorn rag_api:app", "rag_api.py", "rag_api"],
     "trinaxai-frontend": [
         "node server.mjs",
+        "chat-pwa/server.mjs",
+        "chat-pwa\\server.mjs",
         "vite --host",
         "vite preview",
         "vite.js preview",
         "node_modules\\vite\\bin\\vite.js",
         "node_modules/vite/bin/vite.js",
+        "npm run serve",
         "npm run dev",
         "npm run preview",
         "trinaxai-frontend",
@@ -933,7 +982,7 @@ def _try_privileged_wrapper(base_dir: str, action: str) -> list[ProcessState] | 
             ai_enabled=enabled,
             system_state=system_state,
         )
-    return [ProcessState(action, action != "stop-ai", detail=(result.stdout or "ok").strip())]
+    return [ProcessState(action, action not in {"stop-ai", "stop-all"}, detail=(result.stdout or "ok").strip())]
 
 
 def _systemd_set_enabled(name: str, enabled: bool, *, stop_now: bool = False) -> str:
@@ -1174,7 +1223,7 @@ def start_all(base_dir: str, lan_ip: str = "localhost") -> list[ProcessState]:
         _write_service_state(base_dir, system_state="error")
         print("[lifecycle] startup failed")
         return results
-    _write_service_state(base_dir, system_state="running")
+    _write_service_state(base_dir, system_state="running", recovery_enabled=True)
     print("[lifecycle] system running")
     if os.getenv("TRINAXAI_START_SUPERVISOR") == "1":
         _start_supervisor(base_dir)
@@ -1226,7 +1275,11 @@ def start_ai(base_dir: str) -> list[ProcessState]:
     for name in AI_SERVICES:
         results.append(_start_named(base_dir, name))
     results.extend(start_frontend(base_dir))
-    _write_service_state(base_dir, system_state="running" if all(item.running for item in results) else "error")
+    _write_service_state(
+        base_dir,
+        system_state="running" if all(item.running for item in results) else "error",
+        recovery_enabled=True,
+    )
     return results
 
 
@@ -1247,7 +1300,9 @@ def stop_all_for_base(base_dir: str, *, start_recovery: bool = True) -> list[Pro
         delay = 0.0
     if delay:
         time.sleep(delay)
-    _write_service_state(base_dir, ai_enabled=False, system_state="stopping")
+    _write_service_state(base_dir, ai_enabled=False, system_state="stopping", recovery_enabled=start_recovery)
+    if not start_recovery:
+        _stop_recovery(base_dir)
     elevated = _try_privileged_wrapper(base_dir, "stop-all")
     _set_ai_systemd_enabled(False)
     os.makedirs(os.path.join(base_dir, "logs"), exist_ok=True)
@@ -1258,16 +1313,25 @@ def stop_all_for_base(base_dir: str, *, start_recovery: bool = True) -> list[Pro
                 continue
             results.append(_backend.stop(name))
     else:
-        # The wrapper owns root system units; this user-level unit still needs
-        # to be stopped separately so it cannot rebuild the stack.
+        # The wrapper owns root system units; the user-level supervisor and any
+        # user-launched processes must also be stopped so nothing keeps running
+        # or rebuilds the stack.
         results.append(_backend.stop(SUPERVISOR_SERVICE))
+        if hasattr(_backend, "status"):
+            for name in FULL_SHUTDOWN_ORDER:
+                if name == SUPERVISOR_SERVICE:
+                    continue
+                if name == "ollama" and not _ollama_owned_for_stop_all(base_dir):
+                    continue
+                if _backend.status(name).running:
+                    results.append(_backend.stop(name))
     service_names = [name for name in FULL_SHUTDOWN_ORDER if name != "ollama" or _ollama_owned_for_stop_all(base_dir)]
     remaining = [name for name in service_names if not _wait_service_stopped(name)]
     if remaining or not _wait_port_free():
         results.append(ProcessState("recovery", False, detail="port 3334 is still occupied"))
         _write_service_state(base_dir, system_state="error")
         return results
-    _write_service_state(base_dir, system_state="stopped_by_user")
+    _write_service_state(base_dir, system_state="stopped_by_user", recovery_enabled=start_recovery)
     if not start_recovery:
         return results
     results.append(_start_recovery(base_dir))
@@ -1458,7 +1522,7 @@ def watch(base_dir: str, interval: int = 15) -> None:
         while True:
             _reap_zombie_children()
             if _system_state(base_dir) == "stopped_by_user":
-                if not _recovery_pid(base_dir):
+                if _read_service_state(base_dir).get("recovery_enabled", True) and not _recovery_pid(base_dir):
                     recovery = _start_recovery(base_dir)
                     print(f"recovery: {recovery.detail}")
                 time.sleep(max(5, interval))

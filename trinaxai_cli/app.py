@@ -209,8 +209,23 @@ def _build_parser(language: str | None = None) -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="Show local service status.")
     sub.add_parser("start", help="Start TrinaxAI local services.")
-    stop_p = sub.add_parser("stop", help="Stop AI services and keep them off after reboot.")
-    stop_p.add_argument("--all", action="store_true", help="Also stop the PWA frontend.")
+    stop_p = sub.add_parser("stop", help="Stop all TrinaxAI services, including the PWA.")
+    stop_scope = stop_p.add_mutually_exclusive_group()
+    stop_scope.add_argument(
+        "--ai-only",
+        action="store_true",
+        help="Stop only the AI services and keep the PWA available.",
+    )
+    stop_scope.add_argument(
+        "--all",
+        action="store_true",
+        help="Stop all services including the PWA (default; kept for compatibility).",
+    )
+    stop_p.add_argument(
+        "--recovery",
+        action="store_true",
+        help="Keep the local loopback recovery page running after stopping.",
+    )
     stop_p.add_argument("-y", "--yes", action="store_true", help="Skip confirmation.")
     restart_p = sub.add_parser("restart", help="Restart TrinaxAI local services.")
     restart_p.add_argument("-y", "--yes", action="store_true", help="Skip confirmation.")
