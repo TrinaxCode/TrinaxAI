@@ -274,11 +274,12 @@ def _fold_latin_accents(value: str) -> str:
 
 
 def _normalize_bing_rss_token(token: str) -> str:
+    """Stem singular and plural to one form; used on queries and results alike."""
     if token.isascii() and token.isalpha():
-        if len(token) >= 6 and token.endswith("es") and token[-3] in {"n", "r", "l", "d"}:
-            return token[:-2]
-        if len(token) >= 5 and token.endswith("s") and not token.endswith(("ss", "us", "is")):
-            return token[:-1]
+        if len(token) >= 4 and token.endswith("s") and not token.endswith("ss"):
+            token = token[:-1]
+        if len(token) >= 5 and token.endswith("e"):
+            token = token[:-1]
     return token
 
 
@@ -293,11 +294,9 @@ def _bing_rss_terms(value: str) -> set[str]:
             for idx in range(len(raw) - 1):
                 terms.add(raw[idx : idx + 2])
             continue
-        if raw in _BING_RSS_NON_TOPIC_WORDS:
+        if raw in _BING_RSS_NON_TOPIC_WORDS or raw.removesuffix("s") in _BING_RSS_NON_TOPIC_WORDS:
             continue
-        token = _normalize_bing_rss_token(raw)
-        if token not in _BING_RSS_NON_TOPIC_WORDS:
-            terms.add(token)
+        terms.add(_normalize_bing_rss_token(raw))
     return terms
 
 

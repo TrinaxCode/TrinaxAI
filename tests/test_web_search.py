@@ -887,3 +887,17 @@ def test_bing_rss_ignores_client_date_source_and_recency_framing_words(monkeypat
     # A query composed solely of framing words falls back to no results.
     with pytest.raises(web.WebSearchError, match="bing-rss: no results"):
         web.search_web("latest official source 2026-12-05")
+
+
+@pytest.mark.parametrize(
+    "query,title",
+    [
+        ("iphone camera", "iPhones and their camera"),
+        ("electric vehicle range", "Electric vehicles by range"),
+        ("python release", "Python releases"),
+        ("versión estable", "Versiones estables"),
+    ],
+)
+def test_bing_rss_matches_singular_and_plural_forms(query, title) -> None:
+    result = {"title": title, "snippet": "", "url": "https://example.org/page"}
+    assert web._filter_bing_rss_results([result], query) == [result]

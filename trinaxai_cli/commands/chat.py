@@ -620,7 +620,7 @@ def _build_web_query(query: str, history: list[dict[str, str]]) -> tuple[str, st
     content_words = [word for word in words if word.lower() not in stop_words]
     explicit_reference = bool(
         re.search(
-            r"\b(it|its|they|their|them|that|those|eso|esa|ese|estos|estas|su|sus)\b"
+            r"\b(it|its|they|their|them|that|those|he|she|him|her|his|hers|él|ella|ellos|ellas|eso|esa|ese|estos|estas|su|sus)\b"
             r"|^[¿¡]?\s*(?:and|y|(?:what|how)\s+about|tell\s+me\s+more|qu[eé]\s+tal|cu[eé]ntame\s+m[aá]s)\b",
             current,
             re.I,
@@ -937,6 +937,8 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
 
         _welcome(ui, session_name, state)
         try:
+            # Quick web lookups reason only when the user chose it; the configured default is on.
+            web_thinking = getattr(args, "thinking", None)
             while True:
                 try:
                     user = (
@@ -959,7 +961,10 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
                 if _handle_cd(user, state, ui):
                     continue
                 if user.strip().startswith("/"):
+                    command = user.split(maxsplit=1)[0].lower()
                     handled, exit_code = _handle_slash(user, messages, client, ui, config, state)
+                    if command in {"/thinking", "/think"}:
+                        web_thinking = state.thinking
                     if exit_code is not None:
                         ui.info("bye.")
                         return exit_code
@@ -978,7 +983,7 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
                     config,
                     state,
                     session,
-                    web_thinking=getattr(args, "thinking", None),
+                    web_thinking=web_thinking,
                 )
         finally:
             ui.reset_title()

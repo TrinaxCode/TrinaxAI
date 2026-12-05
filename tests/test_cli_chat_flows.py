@@ -142,33 +142,62 @@ def test_language_research_rendering_and_query_context(monkeypatch) -> None:
     assert context == "User: Fortnite"
 
 
-@pytest.mark.parametrize("current", [
-    "latest stable Python release", "quien es TrinaxCode", "how do I bake sourdough bread at home",
-    "¿cómo preparo pan de masa madre en casa?", "Python 3.14",
-])
+@pytest.mark.parametrize(
+    "current",
+    [
+        "latest stable Python release",
+        "quien es TrinaxCode",
+        "how do I bake sourdough bread at home",
+        "¿cómo preparo pan de masa madre en casa?",
+        "Python 3.14",
+    ],
+)
 def test_web_query_ignores_unrelated_history(current) -> None:
-    query, context = chat._build_web_query(current, [
-        {"role": "user", "content": "What is 17 plus 25? Reply with the number only."},
-    ])
+    query, context = chat._build_web_query(
+        current,
+        [
+            {"role": "user", "content": "What is 17 plus 25? Reply with the number only."},
+        ],
+    )
     assert "17" not in query and "Reply" not in query
     assert context == ""
 
 
-@pytest.mark.parametrize("current", [
-    "and its price?", "¿y cuánto cuesta?", "latest season?", "¿En qué temporada están?",
-    "¿cuánto cuesta?", "what about Linux?", "who is the CEO?", "tell me more",
-    "¿qué tal Linux?", "¿cuéntame más?", "¿quién es el director?",
-])
+@pytest.mark.parametrize(
+    "current",
+    [
+        "and its price?",
+        "¿y cuánto cuesta?",
+        "latest season?",
+        "¿En qué temporada están?",
+        "¿cuánto cuesta?",
+        "what about Linux?",
+        "who is the CEO?",
+        "tell me more",
+        "¿qué tal Linux?",
+        "¿cuéntame más?",
+        "¿quién es el director?",
+        "how old is he now?",
+        "where does she work these days?",
+        "¿dónde trabaja él ahora mismo?",
+    ],
+)
 def test_web_query_retains_dependent_topic(current) -> None:
     query, context = chat._build_web_query(current, [{"role": "user", "content": "Fortnite"}])
     assert "Fortnite" in query
     assert context == "User: Fortnite"
 
 
-@pytest.mark.parametrize("web,depth,thinking,expected", [
-    (True, 1, None, False), (True, 1, True, True), (True, 1, False, False),
-    (True, 2, None, True), (False, 1, None, True),
-])
+@pytest.mark.parametrize(
+    "web,depth,thinking,expected",
+    [
+        (True, 1, None, False),
+        (True, 1, True, True),
+        (True, 1, False, False),
+        (True, 2, None, True),
+        (False, 1, None, True),
+    ],
+)
 def test_web_research_thinking_policy(web, depth, thinking, expected) -> None:
     client = MagicMock()
     client.research.return_value = {"answer": "Verified"}
@@ -451,14 +480,36 @@ def test_prompt_web_strips_slash_and_honors_explicit_thinking(monkeypatch, think
     monkeypatch.setattr(chat, "Session", lambda _name: session)
     client = MagicMock()
     client.research.return_value = {"answer": "Verified"}
-    result = chat.run(SimpleNamespace(
-        prompt="/web latest stable Python release", thinking=thinking,
-    ), client, _ui(), CLIConfig())
+    result = chat.run(
+        SimpleNamespace(
+            prompt="/web latest stable Python release",
+            thinking=thinking,
+        ),
+        client,
+        _ui(),
+        CLIConfig(),
+    )
     assert result == 0
     payload = client.research.call_args.kwargs
     assert payload["query"] == "latest stable Python release"
     assert "/web" not in payload["search_query"]
     assert payload["thinking"] is expected
+
+
+@pytest.mark.parametrize("command,expected", [("/thinking on", True), ("/think off", False)])
+def test_repl_thinking_command_applies_to_quick_web_lookups(monkeypatch, command, expected) -> None:
+    ui = _ui()
+    ui.chat_prompt.side_effect = [command, "latest stable Python release", "/exit"]
+    choices: list[bool | None] = []
+    monkeypatch.setattr(chat, "Session", lambda _name: MagicMock())
+    monkeypatch.setattr(chat, "_welcome", lambda *_args: None)
+    monkeypatch.setattr(chat, "_dispatch_turn", lambda *_args, **kwargs: choices.append(kwargs["web_thinking"]))
+
+    config = SimpleNamespace(thinking_enabled=True)
+    result = chat.run(SimpleNamespace(prompt=None, invocation_cwd="."), MagicMock(), ui, config)
+
+    assert result == 0
+    assert choices == [expected]
 
 
 def test_a_missing_model_is_named_with_the_command_that_installs_it(monkeypatch) -> None:
