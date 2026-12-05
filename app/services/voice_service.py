@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import wave
 from typing import Any
@@ -194,6 +195,7 @@ _NOVELTY_VOICES = frozenset(
 )
 _PREFERRED_VOICES = ("samantha", "alex", "daniel", "karen", "paulina", "monica", "jorge", "juan", "diego")
 _TTS_RATE = 175
+_TTS_FILE_TIMEOUT = 10.0
 _MACOS_SAY_BIN = "/usr/bin/say"
 _MACOS_SAY_TIMEOUT = 30
 _MACOS_SAY_VOICES_TIMEOUT = 10
@@ -280,6 +282,22 @@ def _require_audio_data(data: bytes, backend: str) -> bytes:
     if not _has_audio_data(data):
         raise RuntimeError(f"TTS backend '{backend}' produced no audio data")
     return data
+
+
+def _read_finished_audio(path: str) -> bytes:
+    """Read *path* once it is fully written.
+
+    pyttsx3's espeak driver can return from ``runAndWait()`` before its file exists
+    or is complete, so wait until the length declared in the RIFF header is on disk.
+    """
+    deadline = time.monotonic() + _TTS_FILE_TIMEOUT
+    while True:
+        with open(path, "rb") as stream:
+            audio = stream.read()
+        finished = bool(audio) and (audio[:4] != b"RIFF" or len(audio) >= 8 + int.from_bytes(audio[4:8], "little"))
+        if finished or time.monotonic() >= deadline:
+            return audio
+        time.sleep(0.05)
 
 
 def _pick_pyttsx3_voice(engine: Any, lang: str) -> str | None:
@@ -422,8 +440,7 @@ def _tts_pyttsx3(text: str, lang: str) -> tuple[bytes, str]:
     try:
         engine.save_to_file(text, out_path)
         engine.runAndWait()
-        with open(out_path, "rb") as f:
-            audio = f.read()
+        audio = _read_finished_audio(out_path)
     finally:
         _cleanup_temp(out_path)
         engine.stop()
