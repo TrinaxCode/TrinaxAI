@@ -92,6 +92,26 @@ def test_local_research_fallback_strips_fake_citations_and_survives_model_failur
     assert "No pude generar una respuesta local" in failed
 
 
+@pytest.mark.parametrize(
+    ("query", "notice"),
+    [
+        ("what happened", "Web search is temporarily unavailable. Please try again shortly."),
+        ("¿qué pasó?", "La búsqueda web no está disponible temporalmente. Inténtalo de nuevo en unos minutos."),
+    ],
+)
+def test_local_research_fallback_shows_a_readable_notice(query: str, notice: str) -> None:
+    answer = research._research_local_fallback(
+        SimpleNamespace(complete=lambda _prompt: SimpleNamespace(text="General answer.")),
+        query,
+        "network is unreachable",
+    )
+
+    assert answer.startswith(f"{notice}\n\n")
+    assert answer.endswith("General answer.")
+    assert "tool_status" not in answer
+    assert "Next: continue with" not in answer
+
+
 def test_research_synthesis_uses_localized_fallback_and_valid_citations_only() -> None:
     chunks = [
         {
@@ -432,6 +452,13 @@ def test_research_continues_with_local_sources_when_web_search_fails(monkeypatch
     assert result["sources"][0]["file"] == "doc.md"
     assert "Some web research passes failed" in result["answer"]
     assert "timeout" not in result["answer"]
+
+    spanish = research._research_sync(
+        ResearchRequest(query="¿qué hay de nuevo?", web_search=True, include_local=True, depth=1)
+    )
+
+    assert spanish["answer"].startswith("Algunas búsquedas web fallaron;")
+    assert "Some web research" not in spanish["answer"]
 
 
 def test_research_reports_embedding_failure(monkeypatch) -> None:

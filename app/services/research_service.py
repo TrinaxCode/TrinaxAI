@@ -14,7 +14,7 @@ from app.generation.presets import build_task_spec
 from app.security.admin_auth import authorize_scope
 from app.security.rate_limit import enforce_rate_limit
 from trinaxai.errors import ErrorCategory, classify_error
-from trinaxai_agent.tools import external_failure_message, format_tool_failure
+from trinaxai_agent.tools import external_failure_message
 
 from .shared_runtime import (
     LOG,
@@ -261,8 +261,13 @@ def _research_local_fallback(llm, query: str, failure_detail: str) -> str:
         if language == "Spanish"
         else "General model knowledge (not live-web verified):"
     )
-    degraded = format_tool_failure("web_search", failure_detail, external=True)
-    return f"{degraded}\n\n{label}\n{answer}"
+    LOG.warning("Answering without live web sources: %s", failure_detail)
+    notice = (
+        "La búsqueda web no está disponible temporalmente. Inténtalo de nuevo en unos minutos."
+        if language == "Spanish"
+        else "Web search is temporarily unavailable. Please try again shortly."
+    )
+    return f"{notice}\n\n{label}\n{answer}"
 
 
 def _research_synthesize(
@@ -752,10 +757,13 @@ def _research_sync(
         return _cancelled_result(model_name)
     failure_message = external_failure_message("; ".join(web_errors)) if web_errors else ""
     if failure_message:
-        answer = (
-            f"{failure_message} Some web research passes failed; the cited sources below come only from "
-            f"successful external searches.\n\n{answer}"
+        notice = (
+            "Algunas búsquedas web fallaron; las fuentes citadas provienen solo de las que respondieron."
+            if _research_language(req.query) == "Spanish"
+            else f"{failure_message} Some web research passes failed; "
+            "the cited sources below come only from successful external searches."
         )
+        answer = f"{notice}\n\n{answer}"
     sources = [
         {
             "file": (
