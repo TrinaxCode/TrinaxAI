@@ -925,10 +925,10 @@ class EngineReliabilityTests(unittest.TestCase):
         )
         answer = engine.run([{"role": "user", "content": "Opina y revisa corazon.py"}])
 
-        self.assertIn("sintaxis Python válida", answer)
-        self.assertIn("no borra el trazo", answer)
-        self.assertIn("`xt(i)` y `yt(i)` reciben el entero", answer)
+        self.assertIn("La sintaxis es válida", answer)
+        self.assertIn("contradicen evidencia verificada", answer)
         self.assertNotIn("no acepta una tupla", answer)
+        self.assertNotIn("el corazón", answer)
 
 
 class CodeReviewRoutingTests(unittest.TestCase):

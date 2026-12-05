@@ -105,6 +105,8 @@ _DENIED_OPTIONS = frozenset(
         "--no-index",
         "--contents",
         "--run",
+        "--resolve-git-dir",
+        "--pathspec-from-file",
     }
 )
 # Long options that read a file: its value must stay inside the workspace.
@@ -112,6 +114,13 @@ _FILE_LONG_OPTIONS: dict[str, tuple[str, ...]] = {
     "commit": ("--file", "--template"),
     "tag": ("--file",),
     "merge": ("--file",),
+    "blame": ("--ignore-revs-file",),
+    "ls-files": ("--exclude-from", "--exclude-per-directory"),
+}
+# Distinct non-file long options that happen to be a prefix of a file option above.
+_NON_FILE_LONG_OPTIONS: dict[str, frozenset[str]] = {
+    "blame": frozenset({"--ignore-rev"}),
+    "ls-files": frozenset({"--exclude"}),
 }
 # Short options per subcommand as (letters that take a value, letters that read a
 # file, letters that are refused). A value letter ends a bundle such as ``-am msg``:
@@ -122,11 +131,19 @@ _SHORT_OPTIONS: dict[str, tuple[str, str, str]] = {
     "merge": ("mFsXS", "F", ""),
     "grep": ("efABCmO", "f", "O"),
     "rebase": ("sXSCxr", "", "x"),
+    "blame": ("LS", "S", ""),
+    "ls-files": ("xX", "X", ""),
+    "diff": ("SGO", "O", ""),
+    "show": ("SGO", "O", ""),
+    "log": ("nLSGO", "O", ""),
+    "stash": ("mO", "O", ""),
 }
 
-_URL_SCHEMES = frozenset({"https", "ssh", "git", "file"})
+_URL_SCHEMES = frozenset({"https", "ssh", "git"})
 _HELPER_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*::")
 _ALLOWED_PROTOCOLS = "https:ssh:git:file"
+_INIT_VALUE_LONG = frozenset({"--initial-branch", "--object-format", "--ref-format"})
+_DIFF_NO_EXEC_SUBCOMMANDS = frozenset({"diff", "show", "log"})
 _MAX_ARGS = 200
 _MAX_ARG_CHARS = 8_192
 
@@ -157,26 +174,19 @@ _TAG_READ_FIRST = frozenset(
         "--verify",
     }
 )
-_TAG_WRITE_FLAGS = frozenset(
+_TAG_READ_FLAGS = _TAG_READ_FIRST | frozenset(
     {
-        "-d",
-        "--delete",
-        "-f",
-        "--force",
-        "-a",
-        "--annotate",
-        "-s",
-        "--sign",
-        "-m",
-        "--message",
-        "-F",
-        "--file",
-        "-u",
-        "--local-user",
-        "-e",
-        "--edit",
+        "-i",
+        "--ignore-case",
+        "--format",
+        "--column",
+        "--no-column",
+        "--color",
+        "--no-color",
+        "--omit-empty",
     }
 )
+_TAG_N_FLAG = re.compile(r"^-n\d*$")
 _REMOTE_URL_COMMANDS = frozenset({"add", "set-url"})
 _REMOTE_LOCAL_COMMANDS = frozenset({"remove", "rm", "rename"})
 _REMOTE_NETWORK_COMMANDS = frozenset({"update", "prune", "show"})
@@ -229,7 +239,7 @@ def _check_url(value: str) -> None:
     if _HELPER_URL.match(value):
         raise GitUsageError("remote-helper URLs (ext::, fd::, ...) are not allowed")
     if "://" in value and value.split("://", 1)[0].lower() not in _URL_SCHEMES:
-        raise GitUsageError("only https, ssh, git and file remotes are allowed")
+        raise GitUsageError("only https, ssh and git remote URLs are allowed")
 
 
 def _split_option(argument: str) -> str:
@@ -240,19 +250,21 @@ def _file_operands(subcommand: str, options: list[str]) -> list[str]:
     """Files git would read for this call; also refuses short options that run programs."""
     files: list[str] = []
     long_options = _FILE_LONG_OPTIONS.get(subcommand, ())
+    non_file = _NON_FILE_LONG_OPTIONS.get(subcommand, frozenset())
     value_letters, file_letters, denied_letters = _SHORT_OPTIONS.get(subcommand, ("", "", ""))
     skip_next = False
     for index, token in enumerate(options):
-        if skip_next:  # the value of the previous short option, not an option itself
+        if skip_next:  # the value of the previous option, not an option itself
             skip_next = False
             continue
         following = options[index + 1] if index + 1 < len(options) else None
         if token.startswith("--"):
             name = _split_option(token)
-            if len(name) > 3 and any(option.startswith(name) for option in long_options):
+            if len(name) > 3 and name not in non_file and any(option.startswith(name) for option in long_options):
                 value = token.split("=", 1)[1] if "=" in token else following
                 if value is not None:
                     files.append(value)
+                skip_next = "=" not in token
         elif token.startswith("-") and len(token) > 1:
             for position, letter in enumerate(token[1:], start=1):
                 if letter in denied_letters:
@@ -269,6 +281,36 @@ def _file_operands(subcommand: str, options: list[str]) -> list[str]:
     return files
 
 
+def _init_directory_operands(rest: tuple[str, ...]) -> list[str]:
+    """Positional directory operand(s) passed to ``git init``, to confine them to the workspace."""
+    dirs: list[str] = []
+    skip_next = False
+    after_sep = False
+    for token in rest:
+        if after_sep:
+            dirs.append(token)
+            continue
+        if skip_next:
+            skip_next = False
+            continue
+        if token == "--":
+            after_sep = True
+            continue
+        if token.startswith("--"):
+            name = _split_option(token)
+            if "=" not in token and len(name) > 2 and any(opt.startswith(name) for opt in _INIT_VALUE_LONG):
+                skip_next = True
+            continue
+        if token.startswith("-") and len(token) > 1:
+            for position, letter in enumerate(token[1:], start=1):
+                if letter == "b":
+                    skip_next = position == len(token) - 1
+                    break
+            continue
+        dirs.append(token)
+    return dirs
+
+
 def _branch_kind(rest: tuple[str, ...]) -> str:
     safe = all(a in _BRANCH_READ_FLAGS or a.startswith(_BRANCH_READ_PREFIXES) for a in rest)
     return READ if safe else LOCAL
@@ -277,9 +319,17 @@ def _branch_kind(rest: tuple[str, ...]) -> str:
 def _tag_kind(rest: tuple[str, ...]) -> str:
     if not rest:
         return READ
-    if rest[0] in _TAG_READ_FIRST and not any(a in _TAG_WRITE_FLAGS for a in rest):
-        return READ
-    return LOCAL
+    before_sep = rest[: rest.index("--")] if "--" in rest else rest
+    first = _split_option(before_sep[0]) if before_sep else ""
+    if first not in _TAG_READ_FIRST and not _TAG_N_FLAG.match(first):
+        return LOCAL
+    for arg in before_sep:
+        if not arg.startswith("-"):
+            continue
+        name = _split_option(arg)
+        if name not in _TAG_READ_FLAGS and not _TAG_N_FLAG.match(arg):
+            return LOCAL
+    return READ
 
 
 def _remote_kind(rest: tuple[str, ...]) -> str:
@@ -292,7 +342,7 @@ def _remote_kind(rest: tuple[str, ...]) -> str:
         if len(operands) != 2 or any(a.startswith("-") for a in operands):
             raise GitUsageError(f"use: remote {action} <name> <url>")
         _check_url(operands[1])
-        return LOCAL
+        return NETWORK
     if action in _REMOTE_LOCAL_COMMANDS:
         return LOCAL
     if action in _REMOTE_NETWORK_COMMANDS:
@@ -328,6 +378,8 @@ def classify_git(raw: Any) -> GitCommand:
             if any(option.startswith(name) for option in denied):
                 raise GitUsageError(f"the option {name} is not allowed")
     files = _file_operands(subcommand, before_separator)
+    if subcommand == "init":
+        files.extend(_init_directory_operands(rest))
 
     if subcommand in _READ_COMMANDS:
         kind = READ
@@ -385,14 +437,30 @@ def git_argv(executable: str, args: tuple[str, ...], *, hooks_dir: str, hooks: b
         argv += ["-c", f"core.hooksPath={hooks_dir}"]
     argv += [
         "-c",
+        "safe.bareRepository=explicit",
+        "-c",
         "core.fsmonitor=false",
         "-c",
+        "core.pager=cat",
+        "-c",
         "core.editor=true",
+        "-c",
+        "diff.external=",
+        "-c",
+        "diff.textconv=",
+        "-c",
+        "filter.lfs.clean=",
+        "-c",
+        "filter.lfs.smudge=",
+        "-c",
+        "filter.lfs.process=",
         "-c",
         "protocol.ext.allow=never",
         "-c",
         "protocol.fd.allow=never",
     ]
+    if args and args[0] in _DIFF_NO_EXEC_SUBCOMMANDS:
+        return [*argv, args[0], "--no-ext-diff", "--no-textconv", *args[1:]]
     return [*argv, *args]
 
 
@@ -416,6 +484,7 @@ def git_env(base: dict[str, str]) -> dict[str, str]:
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_PAGER": "cat",
             "PAGER": "cat",
+            "GIT_EXTERNAL_DIFF": "",
             "GIT_EDITOR": "true",
             "GIT_SEQUENCE_EDITOR": "true",
             "GIT_MERGE_AUTOEDIT": "no",

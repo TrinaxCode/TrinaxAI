@@ -57,7 +57,8 @@ def _tool(name: str, dangerous: bool = False) -> Tool:
         ("git -c core.pager=sh log", "git -c core.pager=sh log"),
         ("git push --force", "git push --force"),
         ("python -m pytest tests", "python -m pytest tests"),
-        ("find . -exec rm {} +", "find . -exec rm {} +"),
+        ("find . -exec rm {} +", "find . -exec rm '{}' +"),
+        ('rm "a b"', "rm 'a b'"),
         ("env sh", "env sh"),
         ("./pytest", "./pytest"),
         ("/tmp/evil/ls -la", "/tmp/evil/ls -la"),
@@ -545,7 +546,11 @@ def test_build_engine_wires_policy_todos_and_instructions(monkeypatch: pytest.Mo
     yolo = agent._build_engine(
         SimpleNamespace(invocation_cwd=str(tmp_path), workspace=".", prompt=None, model="m"), ui, True, None
     )
-    assert yolo.on_confirm is None and yolo.policy.mode == MODE_YOLO
+    assert callable(yolo.on_confirm) and yolo.policy.mode == MODE_YOLO
+    write_tool = next(t for t in yolo.tools if t.name == "write_file")
+    assert yolo.on_confirm(write_tool, {"path": "a.txt", "content": "x"}) is True
+    yolo.policy.mode = MODE_PLAN
+    assert yolo.on_confirm(write_tool, {"path": "a.txt", "content": "x"}) is False
 
 
 def test_unified_chat_agent_turn_uses_shared_renderer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

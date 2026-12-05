@@ -347,7 +347,9 @@ def test_agent_callbacks_preview_and_dynamic_approval() -> None:
     assert dynamic["on_confirm"](write, {"path": "a", "content": ""}) is False
     enabled["value"] = True
     assert dynamic["on_confirm"](write, {"path": "a", "content": ""}) is True
-    assert agent._make_callbacks(ui, True)["on_confirm"] is None
+    yolo_callbacks = agent._make_callbacks(ui, True)
+    assert callable(yolo_callbacks["on_confirm"])
+    assert yolo_callbacks["on_confirm"](write, {"path": "a", "content": ""}) is True
 
 
 def test_agent_resolution_and_engine_construction(monkeypatch, tmp_path: Path) -> None:

@@ -505,6 +505,8 @@ def _resolve_for_write(workspace_root: Path, path: str) -> Path:
     """
     target = _resolve_in_workspace(workspace_root, path)
     root = workspace_root.resolve()
+    if target == root:
+        raise SandboxError(f"path '{path}' is the workspace root directory; specify a file path inside it")
     relative = target.relative_to(root)
     if any(_is_git_component(part) for part in relative.parts):
         raise SandboxError(f"path '{path}' is git metadata; the Agent may not modify it")
@@ -524,6 +526,8 @@ def _resolve_for_write(workspace_root: Path, path: str) -> Path:
 
 def _write_file(workspace_root: Path, path: str, content: str = "", **_: Any) -> str:
     target = _resolve_for_write(workspace_root, path)
+    if target.is_dir():
+        return f"error: cannot write {path}: path is a directory"
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         existed = target.exists()
@@ -636,7 +640,7 @@ def _glob(workspace_root: Path, pattern: str, **_: Any) -> str:
                 full = current / name
                 if full.is_symlink():
                     continue
-                rel = str(full.relative_to(root))
+                rel = full.relative_to(root).as_posix()
                 if fnmatch.fnmatch(rel, normalized):
                     matches.append(rel)
                     if len(matches) > MAX_GLOB_MATCHES:
@@ -698,11 +702,15 @@ def _is_enabled(name: str) -> bool:
     return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+_GIT_SENSITIVE_NAMES = ("config", "config.worktree", "hooks")
+
+
 def _git_protected_paths(root: Path) -> tuple[Path, ...]:
     """The parts of the workspace's ``.git`` that can run programs and must stay read-only.
 
-    ``.git/config`` (aliases, ``core.fsmonitor``, filter drivers) and
-    ``.git/hooks`` make git run programs for the *user* the next time they use
+    ``.git/config``, ``.git/config.worktree`` (aliases, ``core.fsmonitor``,
+    filter drivers), ``.git/hooks`` and submodule equivalents under
+    ``.git/modules`` make git run programs for the *user* the next time they use
     the repository, outside the command sandbox. The file tools already refuse
     to write git metadata; without protecting these a shell command could still
     plant them. Everything else in ``.git`` (objects, refs, index) stays
@@ -716,9 +724,21 @@ def _git_protected_paths(root: Path) -> tuple[Path, ...]:
         return ()
     if not git_path.is_dir():
         return (git_path,)
-    return tuple(
-        target for target in (git_path / "config", git_path / "hooks") if target.exists() and not target.is_symlink()
-    )
+    protected: list[Path] = []
+    for name in _GIT_SENSITIVE_NAMES:
+        target = git_path / name
+        if target.exists() and not target.is_symlink():
+            protected.append(target)
+    modules_dir = git_path / "modules"
+    if modules_dir.is_dir() and not modules_dir.is_symlink():
+        for dirpath, dirnames, _filenames in os.walk(modules_dir):
+            current = Path(dirpath)
+            dirnames[:] = [d for d in sorted(dirnames) if not (current / d).is_symlink()]
+            for name in _GIT_SENSITIVE_NAMES:
+                target = current / name
+                if target.exists() and not target.is_symlink():
+                    protected.append(target)
+    return tuple(protected)
 
 
 def _git_metadata_mounts(root: Path) -> tuple[str, ...]:
@@ -887,6 +907,51 @@ class _GuardedPath(NamedTuple):
     parent: tuple[int, int]
 
 
+class _GitGuardSnapshot(NamedTuple):
+    """State of protected git metadata captured before a sandboxed command runs."""
+
+    root: Path
+    root_identity: tuple[int, int]
+    git_dir_existed: bool
+    git_dir_identity: tuple[int, int] | None
+    guarded: dict[Path, _GuardedPath]
+    preexisting_links: frozenset[Path]
+
+
+def _remove_untrusted_entry(path: Path) -> None:
+    """Remove a command-planted file, symlink or directory without following symlinks."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(info.st_mode):
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _purge_untrusted_git_dir(git_dir: Path, *, keep: set[Path] | None = None) -> list[str]:
+    """Remove newly planted config/hooks inside a real (non-symlink) ``.git`` directory."""
+    removed: list[str] = []
+    kept = keep or set()
+    for name in _GIT_SENSITIVE_NAMES:
+        candidate = git_dir / name
+        if candidate not in kept and (candidate.exists() or candidate.is_symlink()):
+            _remove_untrusted_entry(candidate)
+            removed.append(str(candidate))
+    modules_dir = git_dir / "modules"
+    if modules_dir.is_dir() and not modules_dir.is_symlink():
+        for dirpath, dirnames, _filenames in os.walk(modules_dir):
+            current = Path(dirpath)
+            dirnames[:] = [d for d in sorted(dirnames) if not (current / d).is_symlink()]
+            for name in _GIT_SENSITIVE_NAMES:
+                candidate = current / name
+                if candidate not in kept and (candidate.exists() or candidate.is_symlink()):
+                    _remove_untrusted_entry(candidate)
+                    removed.append(str(candidate))
+    return removed
+
+
 def _directory_identity(path: Path) -> tuple[int, int]:
     """(device, inode) of a real directory; refuses a symlink or anything else."""
     info = os.lstat(path)
@@ -925,24 +990,43 @@ def _scan_guarded(target: Path) -> dict[str, _GuardEntry]:
     return entries
 
 
-def _git_guard_snapshot(root: Path) -> dict[Path, _GuardedPath]:
-    """Remember ``.git/config`` and ``.git/hooks`` before a sandboxed command runs.
+def _git_guard_snapshot(root: Path) -> _GitGuardSnapshot:
+    """Remember ``.git`` and its sensitive metadata before a sandboxed command runs.
 
-    Seatbelt denies writes to those paths by *name*. A hard link to the same inode
-    created inside the workspace would let a command rewrite them under another name,
-    so the sandbox alone cannot keep them read-only. The snapshot lets the host detect
-    that and put them back (see :func:`_git_guard_restore`) before git runs them.
+    Seatbelt denies writes to those paths by *name* (bypassable via hard links),
+    and Linux bubblewrap allows renaming ``.git`` or creating a fresh ``.git``
+    when none existed. Capturing both existing files and the presence/identity of
+    ``.git`` lets :func:`_git_guard_restore` restore tampering or purge newly
+    planted untrusted config/hooks before git ever executes them.
     """
-    snapshot: dict[Path, _GuardedPath] = {}
-    for target in _git_protected_paths(root):
+    resolved_root = root.resolve()
+    root_identity = _directory_identity(resolved_root)
+    git_path = resolved_root / ".git"
+    git_exists = git_path.exists() or git_path.is_symlink()
+    git_dir_identity = _directory_identity(git_path) if git_path.is_dir() and not git_path.is_symlink() else None
+    guarded: dict[Path, _GuardedPath] = {}
+    for target in _git_protected_paths(resolved_root):
         entries = _scan_guarded(target)
         for rel, (kind, _payload, _mode, links) in entries.items():
             if kind == "file" and links > 1:
                 raise _GitGuardError(
                     f"{target / rel if rel else target} has extra hard links; remove them before running commands"
                 )
-        snapshot[target] = _GuardedPath(entries, _directory_identity(target.parent))
-    return snapshot
+        guarded[target] = _GuardedPath(entries, _directory_identity(target.parent))
+    preexisting_links: set[Path] = set()
+    if git_dir_identity is not None:
+        for name in _GIT_SENSITIVE_NAMES:
+            candidate = git_path / name
+            if candidate.is_symlink():
+                preexisting_links.add(candidate)
+    return _GitGuardSnapshot(
+        root=resolved_root,
+        root_identity=root_identity,
+        git_dir_existed=git_exists,
+        git_dir_identity=git_dir_identity,
+        guarded=guarded,
+        preexisting_links=frozenset(preexisting_links),
+    )
 
 
 def _write_guarded(path: Path, entry: _GuardEntry) -> None:
@@ -982,15 +1066,41 @@ def _write_guarded(path: Path, entry: _GuardEntry) -> None:
         raise OSError(f"{path} could not be restored as a regular file")
 
 
-def _git_guard_restore(snapshot: dict[Path, _GuardedPath]) -> list[str]:
-    """Put back any protected git metadata a command changed; returns what was restored.
+def _git_guard_restore(snapshot: _GitGuardSnapshot) -> list[str]:
+    """Put back any protected git metadata a command changed, and purge newly planted config/hooks.
 
-    Nothing is removed or written unless the directory that holds the protected path is still the
-    very same real directory (not a symlink, not a replacement): a command that swapped ``.git``
-    for a link must not be able to make the host delete or write somewhere else.
+    Nothing is written through a symlink or into a replaced directory; any untrusted
+    ``.git/config``, ``.git/config.worktree``, ``.git/hooks`` or symlink planted by
+    the command is removed without following symlinks outside the workspace.
     """
+    if _directory_identity(snapshot.root) != snapshot.root_identity:
+        raise OSError(f"{snapshot.root} was replaced while the command ran")
+    git_path = snapshot.root / ".git"
     restored: list[str] = []
-    for target, guarded in snapshot.items():
+
+    if not snapshot.git_dir_existed:
+        if git_path.is_symlink() or (git_path.exists() and not git_path.is_dir()):
+            _remove_untrusted_entry(git_path)
+            return [str(git_path)]
+        if git_path.is_dir():
+            return _purge_untrusted_git_dir(git_path)
+        return []
+
+    if snapshot.git_dir_identity is not None:
+        if git_path.is_symlink():
+            # Unlink the planted symlink itself without ever touching its target.
+            git_path.unlink(missing_ok=True)
+            raise OSError(f"{git_path} is not a real directory")
+        if git_path.exists() and not git_path.is_dir():
+            _remove_untrusted_entry(git_path)
+            raise OSError(f"{git_path} was replaced while the command ran")
+        if _directory_identity(git_path) != snapshot.git_dir_identity:
+            # A sandboxed command renamed .git and created a fresh .git/ directory.
+            # Purge any planted config/hooks before reporting that .git was replaced.
+            _purge_untrusted_git_dir(git_path)
+            raise OSError(f"{git_path} was replaced while the command ran")
+
+    for target, guarded in snapshot.guarded.items():
         expected = guarded.entries
         try:
             current = _scan_guarded(target)
@@ -1018,6 +1128,11 @@ def _git_guard_restore(snapshot: dict[Path, _GuardedPath]) -> list[str]:
                 shutil.rmtree(target, ignore_errors=True)
             _write_guarded(target, expected[""])
         restored.append(str(target))
+
+    if snapshot.git_dir_identity is not None:
+        restored.extend(
+            _purge_untrusted_git_dir(git_path, keep=set(snapshot.guarded) | set(snapshot.preexisting_links))
+        )
     return restored
 
 
@@ -1265,6 +1380,7 @@ def _run_process(
     kwargs: dict[str, Any] = {
         "cwd": str(cwd),
         "text": True,
+        "errors": "replace",
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
@@ -1337,7 +1453,7 @@ def _run_command(workspace_root: Path, command: str, **_: Any) -> str:
         return "error: empty command"
 
     root = workspace_root.resolve()
-    guard: dict[Path, _GuardedPath] | None = None
+    guard: _GitGuardSnapshot | None = None
     restored: list[str] = []
     unverified = False
     try:

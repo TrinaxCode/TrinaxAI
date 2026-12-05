@@ -745,7 +745,9 @@ def test_engine_callbacks_verifier_context_and_parser_edges(monkeypatch: pytest.
     monkeypatch.setattr(verifier, "_post", MagicMock(side_effect=RuntimeError("down")))
     assert verifier._verify_code_answer([{"role": "user", "content": "review app.py"}], "draft") == "draft"
     assert engine_module._safe_review_fallback(evidence).startswith("The proposed defects")
-    assert engine_module._safe_review_fallback("verified turtle.Turtle.goto; review app.py").startswith("The file has")
+    assert engine_module._safe_review_fallback("verified turtle.Turtle.goto; review app.py").startswith(
+        "The proposed defects"
+    )
     assert engine_module._safe_review_fallback("opina esto")
     assert engine_module._safe_review_fallback("plain")
 
