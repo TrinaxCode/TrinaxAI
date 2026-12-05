@@ -38,7 +38,7 @@ $LanguageExplicit = -not [string]::IsNullOrWhiteSpace($Language) -or -not [strin
 if ([string]::IsNullOrWhiteSpace($Language)) { $Language = if ($env:TRINAXAI_LANG -match '^es') { 'es' } elseif ((Get-Culture).Name -match '^es') { 'es' } else { 'en' } }
 function T($English, $Spanish) { if ($Language -eq 'es') { return $Spanish }; return $English }
 
-if (-not $LanguageExplicit -and -not $NonInteractive -and -not $DryRun) {
+if (-not $LanguageExplicit -and -not $NonInteractive -and -not $Yes -and -not $DryRun) {
   $Reply = Read-Host "Select language / Selecciona idioma [en/es, default: $Language]"
   if ($Reply -match '^es') { $Language = 'es' } elseif ($Reply -match '^en') { $Language = 'en' }
 }
@@ -78,9 +78,10 @@ function Invoke-Python([string[]]$PythonArgs) {
     Write-Warn (T "Python command failed with exit code $($script:LastPythonExitCode): $($PythonArgs -join ' ')" "El comando de Python falló con el código de salida $($script:LastPythonExitCode): $($PythonArgs -join ' ')")
   }
 }
-function Invoke-ServiceManager($Action) {
+function Invoke-ServiceManager([string]$Action, [string[]]$ExtraArgs = @()) {
   if ((Test-Path (Join-Path $Repo "service_manager.py")) -and $PythonExe) {
-    Invoke-Python @((Join-Path $Repo "service_manager.py"), $Action, "--base-dir", $Repo)
+    $ArgsList = @((Join-Path $Repo "service_manager.py"), $Action, "--base-dir", $Repo) + $ExtraArgs
+    Invoke-Python $ArgsList
   }
 }
 function Assert-InRepo($Path) {
@@ -358,14 +359,20 @@ foreach ($Model in @("qwen3-embedding:0.6b", "qwen3-embedding:4b")) {
 
 if ($StopServices) {
   Write-Step (T "1/4 Services" "1/4 Servicios")
-  Invoke-ServiceManager "stop-all"
+  Invoke-ServiceManager "stop-all" @("--no-recovery")
 }
 
 Write-Step (T "Automatic updates" "Actualizaciones automáticas")
 if ((Test-Path (Join-Path $Repo "scripts\auto_update.py")) -and $PythonExe) {
   Invoke-Python @((Join-Path $Repo "scripts\auto_update.py"), "disable", "--base-dir", $Repo)
 } elseif (Test-Cmd "schtasks") {
-  & schtasks /Delete /F /TN "TrinaxAI Weekly Update" 2>$null
+  $PrevErrorAction = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = "Continue"
+    & schtasks /Delete /F /TN "TrinaxAI Weekly Update" 2>$null | Out-Null
+  } finally {
+    $ErrorActionPreference = $PrevErrorAction
+  }
 }
 Write-Ok (T "Weekly update task removed" "Tarea semanal de actualización eliminada")
 
@@ -416,8 +423,15 @@ if ($RemoveOllamaModels) {
   if ($Ollama) {
     foreach ($Model in $ModelsToRemove) {
       Write-Host (T "  Removing $Model..." "  Eliminando $Model...")
-      & $Ollama rm $Model 2>$null
-      if ($LASTEXITCODE -ne 0) { Write-Warn (T "Could not remove configured model $Model." "No se pudo eliminar el modelo configurado $Model.") }
+      $PrevErrorAction = $ErrorActionPreference
+      try {
+        $ErrorActionPreference = "Continue"
+        & $Ollama rm $Model 2>$null | Out-Null
+        $ExitCode = $LASTEXITCODE
+      } finally {
+        $ErrorActionPreference = $PrevErrorAction
+      }
+      if ($ExitCode -ne 0) { Write-Warn (T "Could not remove configured model $Model." "No se pudo eliminar el modelo configurado $Model.") }
     }
   } else {
     Write-Warn (T "Ollama not found; model removal skipped." "No se encontró Ollama; se omitió la eliminación de modelos.")

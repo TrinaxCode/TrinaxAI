@@ -919,11 +919,15 @@ assert_runtime_ready() {
   done
   [ -n "$pwa_url" ] || { print_err "TrinaxAI PWA is not ready on port $pwa_port."; return 1; }
   RAG_BASE_URL="$rag_url"
-  if ! smoke_inference; then
-    print_err "TrinaxAI smoke inference failed."
-    return 1
+  if [ "${INSTALL_MODELS:-1}" = "1" ]; then
+    if ! smoke_inference; then
+      print_err "TrinaxAI smoke inference failed."
+      return 1
+    fi
+    print_ok "Backend, PWA, and smoke inference are ready"
+  else
+    print_ok "Backend and PWA are ready (smoke inference skipped because --no-models was selected)"
   fi
-  print_ok "Backend, PWA, and smoke inference are ready"
 }
 
 # Subject Alternative Names of a certificate, one per line. `openssl x509 -ext`
@@ -956,11 +960,13 @@ trust_https_certificate() {
     fi
     if command -v update-ca-certificates >/dev/null 2>&1; then
       as_root cp "$cert_crt" /usr/local/share/ca-certificates/trinaxai-local.crt >/dev/null 2>&1 && \
+      as_root chmod 0644 /usr/local/share/ca-certificates/trinaxai-local.crt >/dev/null 2>&1 && \
       as_root update-ca-certificates >/dev/null 2>&1 && \
         print_ok "HTTPS certificate trusted in system CA store" || \
         print_warn "Could not auto-trust the certificate. Import $cert_crt manually in your browser/system."
     elif command -v update-ca-trust >/dev/null 2>&1; then
       as_root cp "$cert_crt" /etc/pki/ca-trust/source/anchors/trinaxai-local.crt >/dev/null 2>&1 && \
+      as_root chmod 0644 /etc/pki/ca-trust/source/anchors/trinaxai-local.crt >/dev/null 2>&1 && \
       as_root update-ca-trust >/dev/null 2>&1 && \
         print_ok "HTTPS certificate trusted in system CA store" || \
         print_warn "Could not auto-trust the certificate. Import $cert_crt manually in your browser/system."
@@ -1695,6 +1701,7 @@ if [ -f .env ]; then
       || print_warn "Could not update TRINAXAI_PWA_HOST in .env; set it by hand (0.0.0.0 allows other devices)."
   fi
 else
+  old_umask="$(umask)"
   umask 077
   env_tmp="$(mktemp "$SCRIPT_DIR/.env.tmp.XXXXXX")"
   cat > "$env_tmp" <<EOF
@@ -1764,6 +1771,7 @@ EOF
   chmod 600 "$env_tmp"
   mv -f -- "$env_tmp" .env
   env_tmp=""
+  umask "$old_umask"
   print_ok ".env written with profile=$PROFILE"
 fi
 

@@ -60,6 +60,7 @@ export default function App() {
   const [sharedReady, setSharedReady] = useState(false);
   const [installationState, setInstallationState] = useState<InstallationState>('checking');
   const [canManageSystem, setCanManageSystem] = useState(false);
+  const [, setDeviceAuthRevision] = useState(0);
   const { isDark } = useTheme();
   const { t } = useI18n();
   const prefersReducedMotion = useReducedMotion();
@@ -233,8 +234,15 @@ export default function App() {
       setShowOnboarding(false);
       void syncSharedStateOnce(3000, true);
     };
+    const onDeviceAuthChanged = () => {
+      setDeviceAuthRevision((value) => value + 1);
+    };
     window.addEventListener('trinaxai-device-paired', onPaired);
-    return () => window.removeEventListener('trinaxai-device-paired', onPaired);
+    window.addEventListener('trinaxai-device-auth-changed', onDeviceAuthChanged);
+    return () => {
+      window.removeEventListener('trinaxai-device-paired', onPaired);
+      window.removeEventListener('trinaxai-device-auth-changed', onDeviceAuthChanged);
+    };
   }, []);
 
   useEffect(() => {

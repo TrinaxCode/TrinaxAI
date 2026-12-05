@@ -13,6 +13,7 @@
   [switch]$RepairOllama,
   [switch]$RemoveModels,
   [switch]$RemoveOllama,
+  [switch]$Audit,
   [switch]$NoAudit,
   [switch]$Scheduled,
   [ValidateSet("en", "es")]
@@ -155,12 +156,12 @@ function Test-OllamaModel([string]$OllamaExe, [string]$Model) {
     return $false
   }
 }
-function Invoke-LocalWebRequest([string]$Uri, [string]$Method = "GET", [string]$Body = "") {
+function Invoke-LocalWebRequest([string]$Uri, [string]$Method = "GET", [string]$Body = "", [int]$TimeoutSec = 5) {
   $Params = @{
     Uri = $Uri
     Method = $Method
     UseBasicParsing = $true
-    TimeoutSec = 5
+    TimeoutSec = $TimeoutSec
     ErrorAction = "Stop"
   }
   if ($Body) {
@@ -205,7 +206,7 @@ function Assert-RuntimeReady {
   if (-not $PwaBase) { throw (T "TrinaxAI PWA is not ready on port $PwaPort." "La PWA de TrinaxAI no está lista en el puerto $PwaPort.") }
   $Body = @{ messages = @(@{ role = "user"; content = "Reply with the single word OK." }); stream = $false; mode = "model"; think = $false } | ConvertTo-Json -Compress
   try {
-    $Response = Invoke-LocalWebRequest "$RagBase/v1/chat/completions" "POST" $Body
+    $Response = Invoke-LocalWebRequest "$RagBase/v1/chat/completions" "POST" $Body 300
     $Payload = $Response.Content | ConvertFrom-Json
     $Content = $Payload.choices[0].message.content
     if ([string]::IsNullOrWhiteSpace([string]$Content)) { throw (T "empty response" "respuesta vacía") }
@@ -446,6 +447,8 @@ if ($DryRun) {
 $PythonExe = Get-PythonExe
 $script:RollbackActive = $false
 trap {
+  $ErrorMessage = if ($_.Exception -and $_.Exception.Message) { $_.Exception.Message } else { "$_" }
+  Write-Host ("  [ERROR] " + $ErrorMessage) -ForegroundColor Red
   Restore-FailedUpdate
   exit 1
 }
@@ -460,7 +463,7 @@ else { Write-Info (T "Your data and settings stay untouched" "Tus datos y config
 $CreateBackup = -not $NoBackup
 $PullCode = -not $NoPull
 $PullModels = $Models -and -not $NoModels
-$RunAudit = -not $NoAudit
+$RunAudit = ($Audit -or $env:TRINAXAI_UPDATE_AUDIT -eq "1") -and -not $NoAudit
 $RestartAfter = $Restart -and -not $NoRestart
 if (-not $RestartAfter -and $env:TRINAXAI_UPDATE_RESTART -eq "1") { $RestartAfter = $true }
 $AutostartAction = if ($EnableAutostart) { "enable-autostart" } elseif ($DisableAutostart) { "disable-autostart" } else { "" }
@@ -493,7 +496,9 @@ if (-not $NonInteractive -and ($Interactive -or $env:TRINAXAI_INTERACTIVE -eq "1
     $AutostartAction = if (Read-YesNo (T "Start TrinaxAI automatically when Windows starts?" "¿Iniciar TrinaxAI automáticamente al iniciar Windows?") $true) { "enable-autostart" } else { "disable-autostart" }
   }
   $RestartAfter = Read-YesNo (T "Restart TrinaxAI after the update?" "¿Reiniciar TrinaxAI después de actualizar?") $true
-  $RunAudit = Read-YesNo (T "Run public readiness audit after updating?" "¿Ejecutar readiness audit después de actualizar?") $true
+  if (-not $Audit -and -not $NoAudit) {
+    $RunAudit = Read-YesNo (T "Run public readiness audit after updating?" "¿Ejecutar readiness audit después de actualizar?") $false
+  }
 }
 
 if (-not $PythonExe) {

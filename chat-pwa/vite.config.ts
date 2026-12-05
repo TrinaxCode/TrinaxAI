@@ -18,6 +18,7 @@ import {
   deviceTokenHasScope,
   isElevatedDeviceScope,
   isLoopbackAddress,
+  isTrustedBrowserOrigin,
   normalizeAddress,
   needsInferenceLock,
   requiredOllamaProxyScope,
@@ -196,7 +197,7 @@ function pairedDeviceGrants(token: string, scope: string): boolean {
 }
 
 function proxySecret(): string {
-  if (proxySecretCache !== undefined) return proxySecretCache;
+  if (proxySecretCache) return proxySecretCache;
   const configured = (process.env.TRINAXAI_PROXY_SECRET || '').trim();
   if (configured) {
     proxySecretCache = configured;
@@ -206,31 +207,32 @@ function proxySecret(): string {
   const secretPath = process.env.TRINAXAI_PROXY_SECRET_FILE
     ? path.resolve(process.env.TRINAXAI_PROXY_SECRET_FILE)
     : path.join(repoRoot, 'storage', '.proxy_secret');
+  let loaded = '';
   try {
-    proxySecretCache = fs.readFileSync(secretPath, 'utf8').trim();
+    loaded = fs.readFileSync(secretPath, 'utf8').trim();
     try { fs.chmodSync(secretPath, 0o600); } catch { /* best effort on Windows/read-only stores */ }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      proxySecretCache = '';
-      return proxySecretCache;
+      return '';
     }
     const generated = randomBytes(32).toString('hex');
     try {
       fs.mkdirSync(path.dirname(secretPath), { recursive: true });
       fs.writeFileSync(secretPath, generated, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-      proxySecretCache = generated;
+      loaded = generated;
     } catch (writeError) {
       if ((writeError as NodeJS.ErrnoException).code === 'EEXIST') {
         try {
-          proxySecretCache = fs.readFileSync(secretPath, 'utf8').trim();
+          loaded = fs.readFileSync(secretPath, 'utf8').trim();
           try { fs.chmodSync(secretPath, 0o600); } catch { /* best effort */ }
-        } catch { proxySecretCache = ''; }
+        } catch { return ''; }
       } else {
-        proxySecretCache = '';
+        return '';
       }
     }
   }
-  return proxySecretCache || '';
+  if (loaded) proxySecretCache = loaded;
+  return loaded;
 }
 
 function canonicalProxyPath(pathname: string): string {
@@ -322,14 +324,17 @@ function installProxyBoundary(server: any): void {
       const suppliedAdminToken = String(req.headers['x-admin-token'] || '');
       const deviceToken = String(req.headers['x-trinaxai-device-token'] || '')
         || deviceTokenFromCookie(req.headers.cookie);
-      if (requiredScope && !isAuthorizedScopedProxyPeer(
-        peer,
-        suppliedAdminToken,
-        process.env.TRINAXAI_ADMIN_TOKEN || '',
-        deviceToken,
-        pairedDeviceGrants(deviceToken, requiredScope),
-        isElevatedDeviceScope(requiredScope),
-      )) {
+      const authorized = requiredScope === 'system'
+        ? isAuthorizedSystemProxyPeer(peer)
+        : isAuthorizedScopedProxyPeer(
+          peer,
+          suppliedAdminToken,
+          process.env.TRINAXAI_ADMIN_TOKEN || '',
+          deviceToken,
+          requiredScope ? pairedDeviceGrants(deviceToken, requiredScope) : false,
+          isElevatedDeviceScope(requiredScope),
+        );
+      if (requiredScope && !authorized) {
         sendProxyError(res, 403, 'proxy_scope_required');
         return;
       }
@@ -341,8 +346,18 @@ function installProxyBoundary(server: any): void {
       sendProxyError(res, 404, 'proxy_operation_not_exposed');
       return;
     }
+    if (!isTrustedBrowserOrigin(
+      req.headers.origin,
+      req.headers['sec-fetch-site'],
+      req.headers.host,
+      Boolean(req.socket?.encrypted),
+    )) {
+      sendProxyError(res, 403, 'proxy_origin_rejected');
+      return;
+    }
     const suppliedToken = String(req.headers['x-admin-token'] || '');
-    const deviceToken = String(req.headers['x-trinaxai-device-token'] || '');
+    const deviceToken = String(req.headers['x-trinaxai-device-token'] || '')
+      || deviceTokenFromCookie(req.headers.cookie);
     const adminToken = process.env.TRINAXAI_ADMIN_TOKEN || '';
     const requiredScope = requiredOllamaProxyScope(pathname);
     const authorized = requiredScope === 'system'
@@ -361,6 +376,7 @@ function installProxyBoundary(server: any): void {
     // Ollama has no use for TrinaxAI's credential; do not forward it.
     delete req.headers['x-admin-token'];
     delete req.headers['x-trinaxai-device-token'];
+    delete req.headers.cookie;
     if (!ollamaRateAllowed(peer)) {
       res.setHeader('Retry-After', String(Math.max(1, Math.ceil(60 / ollamaProxyRateLimit()))));
       sendProxyError(res, 429, 'proxy_rate_limited');
@@ -469,6 +485,11 @@ function proxyConfig() {
       xfwd: false,
       headers: { Origin: ollamaTarget },
       rewrite: (proxyPath: string) => proxyPath.replace(/^\/api\/ollama/, ''),
+      configure: (proxy: any) => {
+        proxy.on('proxyReq', (proxyReq: any) => {
+          proxyReq.removeHeader('cookie');
+        });
+      },
     },
   };
 }
@@ -573,58 +594,10 @@ export default defineConfig({
         'manifest.en.webmanifest',
         'manifest.es.webmanifest',
       ],
-      manifest: {
-        id: '/',
-        name: 'TrinaxAI Chat',
-        short_name: 'TrinaxAI',
-        description: 'TrinaxAI — Ollama & RAG at your fingertips.',
-        dir: 'ltr',
-        lang: 'en',
-        categories: ['productivity', 'utilities'],
-        theme_color: '#000000',
-        background_color: '#000000',
-        display: 'standalone',
-        display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
-        orientation: 'any',
-        scope: '/',
-        start_url: '/',
-        icons: [
-          {
-            src: '/apple-touch-icon.png',
-            sizes: '180x180',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: '/android-chrome-192x192.png',
-            sizes: '192x192',
-            type: 'image/png',
-            purpose: 'any maskable',
-          },
-          {
-            src: '/android-chrome-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any maskable',
-          },
-        ],
-        shortcuts: [
-          {
-            name: 'New Chat',
-            short_name: 'Chat',
-            description: 'Start a new chat session',
-            url: '/',
-            icons: [{ src: '/android-chrome-192x192.png', sizes: '192x192' }],
-          },
-          {
-            name: 'Settings',
-            short_name: 'Settings',
-            description: 'Open app settings',
-            url: '/#settings',
-            icons: [{ src: '/android-chrome-192x192.png', sizes: '192x192' }],
-          },
-        ],
-      },
+      // Localized manifests (public/manifest.en.webmanifest and
+      // public/manifest.es.webmanifest) are linked from index.html and switched
+      // by I18nContext; disabling generated manifest prevents duplicate links.
+      manifest: false,
       workbox: {
         // The custom navigation NetworkFirst route below owns SPA navigation
         // and provides the explicit offline.html fallback.
@@ -635,7 +608,8 @@ export default defineConfig({
           {
             // Always ask the current host for navigations first. Fall back to
             // the precached offline page when the host is unavailable.
-            urlPattern: ({ request }: { request: Request }) => request.mode === 'navigate',
+            urlPattern: ({ request, url }: { request: Request; url: URL }) =>
+              request.mode === 'navigate' && !url.pathname.startsWith('/api/'),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'navigation-pages',
@@ -644,8 +618,10 @@ export default defineConfig({
             },
           },
           {
-            // Cache static assets (JS, CSS) with CacheFirst for instant reloads
-            urlPattern: /\.(?:js|css)$/i,
+            // Cache static assets (JS, CSS) with CacheFirst for instant reloads,
+            // explicitly excluding /api/ paths so backend responses are never cached.
+            urlPattern: ({ url, sameOrigin }: { url: URL; sameOrigin: boolean }) =>
+              sameOrigin && !url.pathname.startsWith('/api/') && /\.(?:js|css)$/i.test(url.pathname),
             handler: 'CacheFirst',
             options: {
               cacheName: 'static-resources',
@@ -653,24 +629,14 @@ export default defineConfig({
             },
           },
           {
-            // Cache images locally served
-            urlPattern: /\.(?:png|webp|ico|svg)$/i,
+            // Cache images locally served, explicitly excluding /api/ paths
+            // (such as private attachments).
+            urlPattern: ({ url, sameOrigin }: { url: URL; sameOrigin: boolean }) =>
+              sameOrigin && !url.pathname.startsWith('/api/') && /\.(?:png|webp|ico|svg)$/i.test(url.pathname),
             handler: 'CacheFirst',
             options: {
               cacheName: 'images',
               expiration: { maxEntries: 30, maxAgeSeconds: 60 * 24 * 60 * 60 },
-            },
-          },
-          {
-            // Cache only harmless service metadata. RAG sources, chunks and
-            // memories can contain private local information and must always
-            // come from the backend rather than remain in a browser cache.
-            urlPattern: /\/api\/rag\/health/i,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'api-metadata',
-              networkTimeoutSeconds: 3,
-              expiration: { maxEntries: 10, maxAgeSeconds: 60 },
             },
           },
         ],

@@ -639,3 +639,43 @@ def test_weekly_updater_never_downloads_or_executes_remote_scripts() -> None:
     assert "raw.githubusercontent.com" not in updater
     assert "resolve_latest_release" in updater
     assert "git" not in updater
+
+
+def test_hardening_151_installers_updaters_and_release_workflow() -> None:
+    update_sh = (ROOT / "update.sh").read_text(encoding="utf-8")
+    update_ps1 = (ROOT / "update.ps1").read_text(encoding="utf-8")
+    install_sh = (ROOT / "install.sh").read_text(encoding="utf-8")
+    install_ps1 = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    uninstall_ps1 = (ROOT / "uninstall.ps1").read_text(encoding="utf-8")
+    release_yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+
+    # End-user updates skip developer public_readiness.py unless opted in.
+    assert 'RUN_AUDIT="${TRINAXAI_UPDATE_AUDIT:-0}"' in update_sh
+    assert "--audit) RUN_AUDIT=1" in update_sh
+    assert "[switch]$Audit" in update_ps1
+    assert '$RunAudit = ($Audit -or $env:TRINAXAI_UPDATE_AUDIT -eq "1") -and -not $NoAudit' in update_ps1
+    assert 'Write-Host ("  [ERROR] " + $ErrorMessage)' in update_ps1
+
+    # Windows smoke inference uses a 300s timeout and --no-models skips smoke inference.
+    assert 'Invoke-LocalWebRequest "$RagBase/v1/chat/completions" "POST" $Body 300' in update_ps1
+    assert 'Invoke-LocalWebRequest "$RagBase/v1/chat/completions" "POST" $Body 300' in install_ps1
+    assert 'if [ "${INSTALL_MODELS:-1}" = "1" ]; then' in install_sh
+    assert "smoke inference skipped because -NoModels was selected" in install_ps1
+
+    # install.sh restores umask after .env creation and installs readable system certs.
+    assert 'old_umask="$(umask)"' in install_sh
+    assert 'umask "$old_umask"' in install_sh
+    assert "chmod 0644 /usr/local/share/ca-certificates/trinaxai-local.crt" in install_sh
+
+    # uninstall.ps1 stops services without recovery, honors -Yes on language prompt, and handles PS 5.1 stderr.
+    assert 'Invoke-ServiceManager "stop-all" @("--no-recovery")' in uninstall_ps1
+    assert "-and -not $Yes -and -not $DryRun" in uninstall_ps1
+    assert '$ErrorActionPreference = "Continue"' in uninstall_ps1
+
+    # release.yml verifies all detached .asc signatures (except the public key), keeps the release draft
+    # until npm publication succeeds (per public_readiness contract), and verifies installer release versions.
+    assert "signatures=(*.asc.asc)" not in release_yml
+    assert release_yml.count('[[ "$candidate" == "TrinaxAI-release-signing-key.asc" ]] && continue') == 2
+    assert release_yml.index("npm publish --access public --provenance") < release_yml.index("--draft=false")
+    assert "install_sh_versions=" in release_yml
+    assert "install_ps1_version=" in release_yml

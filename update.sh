@@ -155,7 +155,8 @@ Uso:
   ./update.sh --dry-run         Simular la actualización sin modificar nada
   ./update.sh --enable-autostart Activar arranque automático
   ./update.sh --disable-autostart Desactivar arranque automático
-  ./update.sh --no-audit         Omitir la auditoría pública de preparación
+  ./update.sh --audit            Ejecutar la auditoría pública de preparación (desarrollo)
+  ./update.sh --no-audit         Omitir la auditoría pública de preparación (por defecto)
   ./update.sh --scheduled        Solo comprobar actualizaciones
   ./update.sh --help             Mostrar esta ayuda
 
@@ -183,7 +184,8 @@ Usage:
   ./update.sh --dry-run         Simulate the update without changing anything
   ./update.sh --enable-autostart Enable boot autostart after update
   ./update.sh --disable-autostart Disable boot autostart after update
-  ./update.sh --no-audit         Skip public readiness audit
+  ./update.sh --audit            Run the developer public readiness audit after update
+  ./update.sh --no-audit         Skip public readiness audit (default)
   ./update.sh --scheduled        Check for updates only
   ./update.sh --help             Show this help
 
@@ -215,7 +217,9 @@ trap pause_on_macos_failure EXIT
 
 CREATE_BACKUP="${TRINAXAI_UPDATE_BACKUP:-1}"
 PULL_CODE="${TRINAXAI_UPDATE_PULL:-1}"
-RUN_AUDIT="${TRINAXAI_UPDATE_AUDIT:-1}"
+RUN_AUDIT="${TRINAXAI_UPDATE_AUDIT:-0}"
+RUN_AUDIT_SET=0
+[ -n "${TRINAXAI_UPDATE_AUDIT+x}" ] && RUN_AUDIT_SET=1
 DRY_RUN="${TRINAXAI_DRY_RUN:-0}"
 SCHEDULED=0
 
@@ -264,7 +268,8 @@ while [ "$#" -gt 0 ]; do
     --enable-autostart) AUTOSTART_ACTION="enable";;
     --disable-autostart) AUTOSTART_ACTION="disable";;
     --keep-autostart) AUTOSTART_ACTION="keep";;
-    --no-audit) RUN_AUDIT=0;;
+    --audit) RUN_AUDIT=1; RUN_AUDIT_SET=1;;
+    --no-audit) RUN_AUDIT=0; RUN_AUDIT_SET=1;;
     --scheduled)
       SCHEDULED=1; INTERACTIVE=0; NONINTERACTIVE=1
       PULL_CODE=0; PULL_MODELS=0; PULL_MODELS_SET=1
@@ -432,7 +437,7 @@ if is_windows && [ -f "$ROOT/update.ps1" ] && command -v powershell.exe >/dev/nu
     enable) PS_ARGS+=("-EnableAutostart");;
     disable) PS_ARGS+=("-DisableAutostart");;
   esac
-  [ "$RUN_AUDIT" = "0" ] && PS_ARGS+=("-NoAudit")
+  [ "$RUN_AUDIT" = "1" ] && PS_ARGS+=("-Audit") || PS_ARGS+=("-NoAudit")
   [ -z "$LANGUAGE_EXPLICIT" ] || PS_ARGS+=("-Language" "$LANGUAGE")
   exec powershell.exe "${PS_ARGS[@]}"
 fi
@@ -748,8 +753,8 @@ if [ "$INTERACTIVE" = "1" ] && [ "$RESTART_SET" != "1" ]; then
   fi
 fi
 
-if [ "$RUN_AUDIT" = "1" ]; then
-  if ask_yes_no "Run public readiness audit after updating?" y; then
+if [ "$INTERACTIVE" = "1" ] && [ "$RUN_AUDIT_SET" != "1" ]; then
+  if ask_yes_no "Run public readiness audit after updating?" n; then
     RUN_AUDIT=1
   else
     RUN_AUDIT=0

@@ -156,6 +156,63 @@ async function main() {
     const help = spawnSync(process.execPath, [BIN, "setup", "--help"], { env, encoding: "utf8" });
     assert.equal(help.status, 0);
     assert.match(help.stdout, /Opciones de instalación/);
+    const launcherHelp = spawnSync(process.execPath, [BIN, "--help"], { env, encoding: "utf8" });
+    assert.equal(launcherHelp.status, 0);
+    assert.match(launcherHelp.stdout, /Opciones de instalación/);
+
+    // When TrinaxAI is installed, the launcher preserves the caller's cwd and
+    // forwards --help/-h to the installed CLI while keeping `setup --help` on the launcher.
+    if (process.platform !== "win32") {
+      const installRoot = path.join(root, "installed-app");
+      const callerDir = path.join(root, "user-workspace");
+      fs.mkdirSync(path.join(installRoot, "chat-pwa"), { recursive: true });
+      fs.mkdirSync(path.join(installRoot, ".venv", "bin"), { recursive: true });
+      fs.mkdirSync(callerDir, { recursive: true });
+      fs.writeFileSync(path.join(installRoot, "service_manager.py"), "");
+      fs.writeFileSync(path.join(installRoot, "rag_api.py"), "");
+      fs.writeFileSync(path.join(installRoot, "chat-pwa", "server.mjs"), "");
+      const stubCli = path.join(installRoot, ".venv", "bin", "trinaxai");
+      fs.writeFileSync(
+        stubCli,
+        '#!/usr/bin/env bash\nprintf "PWD=%s\\nHOME=%s\\nARGS=%s\\n" "$PWD" "$TRINAXAI_HOME" "$*"\n',
+        { mode: 0o755 },
+      );
+      const installedEnv = { ...env, TRINAXAI_HOME: installRoot };
+
+      const forwarded = spawnSync(process.execPath, [BIN, "index", "."], {
+        cwd: callerDir,
+        env: installedEnv,
+        encoding: "utf8",
+      });
+      assert.equal(forwarded.status, 0, forwarded.stderr);
+      assert.match(forwarded.stdout, new RegExp(`PWD=${fs.realpathSync(callerDir).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+      assert.match(forwarded.stdout, new RegExp(`HOME=${installRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+      assert.match(forwarded.stdout, /ARGS=index \./);
+
+      const installedHelp = spawnSync(process.execPath, [BIN, "--help"], {
+        cwd: callerDir,
+        env: installedEnv,
+        encoding: "utf8",
+      });
+      assert.equal(installedHelp.status, 0, installedHelp.stderr);
+      assert.match(installedHelp.stdout, /ARGS=--help/);
+
+      const installedShortHelp = spawnSync(process.execPath, [BIN, "-h"], {
+        cwd: callerDir,
+        env: installedEnv,
+        encoding: "utf8",
+      });
+      assert.equal(installedShortHelp.status, 0, installedShortHelp.stderr);
+      assert.match(installedShortHelp.stdout, /ARGS=-h/);
+
+      const setupHelp = spawnSync(process.execPath, [BIN, "setup", "--help"], {
+        cwd: callerDir,
+        env: installedEnv,
+        encoding: "utf8",
+      });
+      assert.equal(setupHelp.status, 0, setupHelp.stderr);
+      assert.match(setupHelp.stdout, /Opciones de instalación/);
+    }
     const badLanguage = spawnSync(process.execPath, [BIN, "setup", "--language", "fr", "--dry-run"], { env, encoding: "utf8" });
     assert.equal(badLanguage.status, 1);
     assert.match(badLanguage.stderr, /Idioma no compatible: fr/);

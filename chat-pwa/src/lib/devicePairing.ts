@@ -6,7 +6,6 @@ import {
   GRANTABLE_DEVICE_SCOPES,
   clearRevokedDeviceSession,
   clearLegacyDeviceToken,
-  deviceSessionHasScope,
   isLocalHostBrowser,
   setDeviceSessionScopes,
   systemRequestHeaders,
@@ -37,11 +36,26 @@ function legacyDeviceToken(): string {
   catch { return ''; }
 }
 
+function hasPersistedDeviceSession(): boolean {
+  try {
+    return localStorage.getItem('tc-onboarding-complete') === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function hasStoredDeviceScopes(): boolean {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem('trinaxai-device-scopes') || '[]');
+    return Array.isArray(parsed)
+      && parsed.some((scope) => typeof scope === 'string' && (GRANTABLE_DEVICE_SCOPES as readonly string[]).includes(scope));
+  } catch {
+    return false;
+  }
+}
+
 function hasDeviceCredential(): boolean {
-  return Boolean(legacyDeviceToken())
-    || deviceSessionHasScope('chat')
-    || deviceSessionHasScope('read_private')
-    || deviceSessionHasScope('web');
+  return Boolean(legacyDeviceToken()) || hasStoredDeviceScopes();
 }
 
 function pairingFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
@@ -62,10 +76,16 @@ export function startDeviceRevocationMonitor(): () => void {
   let requestInFlight = false;
   let active = true;
 
+  // Paired devices authenticate via a persistent HttpOnly cookie while granted
+  // scopes live only in sessionStorage. On a new tab or PWA reopen, probe
+  // /v1/pairing/me on non-loopback origins to restore scopes or wipe revoked data.
+  let needsInitialProbe = !isLocalHostBrowser();
+  const hasKnownSession = () => hasDeviceCredential() || hasPersistedDeviceSession();
+
   const scheduleRetry = () => {
     window.clearTimeout(retryTimer);
     retryTimer = undefined;
-    if (active && !document.hidden && navigator.onLine !== false && hasDeviceCredential() && !isLocalHostBrowser()) {
+    if (active && !document.hidden && navigator.onLine !== false && hasKnownSession() && !isLocalHostBrowser()) {
       retryTimer = window.setTimeout(check, retryDelay);
     }
   };
@@ -73,11 +93,23 @@ export function startDeviceRevocationMonitor(): () => void {
   const check = () => {
     // The localhost origin is the privileged host UI, not a paired device.
     // Never send a stale device credential to its own pairing endpoint.
-    if (!active || isLocalHostBrowser() || document.hidden || navigator.onLine === false || !hasDeviceCredential() || requestInFlight) return;
+    if (
+      !active
+      || isLocalHostBrowser()
+      || document.hidden
+      || navigator.onLine === false
+      || (!hasKnownSession() && !needsInitialProbe)
+      || requestInFlight
+    ) return;
     requestInFlight = true;
+    const initialProbe = needsInitialProbe;
     void getCurrentPairedDevice()
-      .then(() => { retryDelay = REVOCATION_RETRY_DELAY_MS; })
+      .then(() => {
+        needsInitialProbe = false;
+        retryDelay = REVOCATION_RETRY_DELAY_MS;
+      })
       .catch(() => {
+        if (initialProbe && !hasKnownSession()) needsInitialProbe = false;
         retryDelay = Math.min(REVOCATION_MAX_RETRY_DELAY_MS, retryDelay * 2);
       })
       .finally(() => {
@@ -204,7 +236,7 @@ export async function createNewDeviceSession(deviceName = 'New device'): Promise
 
 export async function getCurrentPairedDevice(): Promise<PairedDevice | null> {
   const token = legacyDeviceToken();
-  const hadSession = hasDeviceCredential();
+  const hadSession = hasDeviceCredential() || hasPersistedDeviceSession();
   const response = await pairingFetch(`${APP_CONFIG.ragBase}/v1/pairing/me`, {
     headers: token ? { 'X-TrinaxAI-Device-Token': token } : undefined,
   });
