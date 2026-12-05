@@ -665,3 +665,262 @@ async def test_research_stream_emits_tokens_sources_metadata_and_done(monkeypatc
         "max_continuations": research.config.MAX_CONTINUATIONS,
     }
     assert events[-1] == "data: [DONE]\n\n"
+
+
+def test_web_research_disables_thinking_by_default_at_every_depth(monkeypatch) -> None:
+    calls: list[dict] = []
+    monkeypatch.setattr(research.config, "TRINAXAI_THINKING_MODE", True)
+    monkeypatch.setattr(research.state, "fusion_retriever", None)
+    monkeypatch.setattr(research, "configured_provider", lambda: "duckduckgo")
+    monkeypatch.setattr(research, "_research_decompose", lambda *_args: ["facet"])
+    monkeypatch.setattr(
+        research,
+        "get_llm",
+        lambda _model, **kwargs: (
+            calls.append(kwargs) or SimpleNamespace(complete=lambda _prompt: SimpleNamespace(text="Answer [1]."))
+        ),
+    )
+    monkeypatch.setattr(
+        research,
+        "search_web",
+        lambda *_args, **_kwargs: (
+            [{"title": "Python.org", "url": "https://www.python.org/downloads/", "snippet": "Python 3.13"}],
+            "duckduckgo",
+        ),
+    )
+    monkeypatch.setattr(research, "read_web_results", lambda rows, **_kwargs: rows)
+
+    for depth in (1, 2, 3):
+        calls.clear()
+        research._research_sync(ResearchRequest(query="Latest Python release", web_search=True, depth=depth))
+        assert [entry["thinking"] for entry in calls] == [False]
+
+    # Local (non-web) research continues to respect TRINAXAI_THINKING_MODE when think is omitted.
+    calls.clear()
+    monkeypatch.setattr(research.state, "fusion_retriever", object())
+    monkeypatch.setattr(
+        research,
+        "_research_retrieve",
+        lambda *_args, **_kwargs: [
+            SimpleNamespace(node_id="local-1", text="Local fact", metadata={"rel_path": "doc.md"}, score=0.9)
+        ],
+    )
+    research._research_sync(ResearchRequest(query="Local question", web_search=False, depth=2))
+    assert [entry["thinking"] for entry in calls] == [True]
+
+
+def test_web_research_explicit_thinking_empty_synthesis_retries_once_without_thinking(monkeypatch) -> None:
+    get_llm_calls: list[dict] = []
+    monkeypatch.setattr(research.state, "fusion_retriever", None)
+    monkeypatch.setattr(research, "configured_provider", lambda: "duckduckgo")
+    monkeypatch.setattr(research, "_research_decompose", lambda *_args: ["facet"])
+    monkeypatch.setattr(
+        research,
+        "search_web",
+        lambda *_args, **_kwargs: (
+            [{"title": "Python.org", "url": "https://www.python.org/downloads/", "snippet": "Python 3.13 release"}],
+            "duckduckgo",
+        ),
+    )
+    monkeypatch.setattr(research, "read_web_results", lambda rows, **_kwargs: rows)
+
+    def fake_get_llm(_model, **kwargs):
+        get_llm_calls.append(kwargs)
+        if kwargs["thinking"]:
+            return SimpleNamespace(complete=lambda _prompt: SimpleNamespace(text=""))
+        return SimpleNamespace(complete=lambda _prompt: SimpleNamespace(text="Python 3.13 is the latest release [1]."))
+
+    monkeypatch.setattr(research, "get_llm", fake_get_llm)
+
+    result = research._research_sync(
+        ResearchRequest(query="What is the latest stable Python release?", web_search=True, depth=2, think=True)
+    )
+
+    assert [call["thinking"] for call in get_llm_calls] == [True, False]
+    assert get_llm_calls[0]["num_predict"] == get_llm_calls[1]["num_predict"]
+    assert get_llm_calls[0]["num_ctx"] == get_llm_calls[1]["num_ctx"]
+    assert result["answer"] == "Python 3.13 is the latest release [1]."
+
+    # When the retry also returns empty, it retries only once before falling back to raw excerpts.
+    get_llm_calls.clear()
+    monkeypatch.setattr(
+        research,
+        "get_llm",
+        lambda _model, **kwargs: (
+            get_llm_calls.append(kwargs) or SimpleNamespace(complete=lambda _prompt: SimpleNamespace(text=""))
+        ),
+    )
+    fallback_result = research._research_sync(
+        ResearchRequest(query="What is the latest stable Python release?", web_search=True, depth=1, think=True)
+    )
+    assert [call["thinking"] for call in get_llm_calls] == [True, False]
+    assert fallback_result["answer"].startswith("I could not synthesize a complete answer")
+
+    # Local (non-web) research with explicit thinking does not retry.
+    get_llm_calls.clear()
+    monkeypatch.setattr(research.state, "fusion_retriever", object())
+    monkeypatch.setattr(
+        research,
+        "_research_retrieve",
+        lambda *_args, **_kwargs: [
+            SimpleNamespace(node_id="local-1", text="Local fact", metadata={"rel_path": "doc.md"}, score=0.9)
+        ],
+    )
+    local_result = research._research_sync(
+        ResearchRequest(query="Local question", web_search=False, depth=1, think=True)
+    )
+    assert [call["thinking"] for call in get_llm_calls] == [True]
+    assert local_result["answer"].startswith("I could not synthesize a complete answer")
+
+
+@pytest.mark.asyncio
+async def test_web_research_explicit_thinking_stream_retries_without_fallback_or_duplicates(monkeypatch) -> None:
+    get_llm_calls: list[dict] = []
+    monkeypatch.setattr(research, "_run_model_task", lambda function, *args: function(*args))
+    monkeypatch.setattr(research.state, "fusion_retriever", None)
+    monkeypatch.setattr(research, "configured_provider", lambda: "duckduckgo")
+    monkeypatch.setattr(research, "_research_decompose", lambda *_args: ["facet"])
+    monkeypatch.setattr(
+        research,
+        "search_web",
+        lambda *_args, **_kwargs: (
+            [{"title": "Python.org", "url": "https://www.python.org/downloads/", "snippet": "Python 3.13 release"}],
+            "duckduckgo",
+        ),
+    )
+    monkeypatch.setattr(research, "read_web_results", lambda rows, **_kwargs: rows)
+
+    def fake_get_llm(_model, **kwargs):
+        get_llm_calls.append(kwargs)
+        if kwargs["thinking"]:
+            return SimpleNamespace(
+                stream_complete=lambda _prompt: iter([SimpleNamespace(delta=""), SimpleNamespace(delta="   ")])
+            )
+        return SimpleNamespace(
+            stream_complete=lambda _prompt: iter(
+                [SimpleNamespace(delta="Python 3.13 "), SimpleNamespace(delta="is the latest release [1].")]
+            )
+        )
+
+    monkeypatch.setattr(research, "get_llm", fake_get_llm)
+
+    events = [
+        event
+        async for event in research._research_stream(
+            ResearchRequest(
+                query="What is the latest stable Python release?",
+                web_search=True,
+                depth=2,
+                think=True,
+                stream=True,
+            )
+        )
+    ]
+    payloads = [json.loads(line[6:]) for line in events[:-1] if line.startswith("data: {")]
+    streamed_tokens = [p["choices"][0]["delta"]["content"] for p in payloads if "choices" in p]
+    final_payload = next(p for p in payloads if "trinaxai_answer" in p)
+
+    assert [call["thinking"] for call in get_llm_calls] == [True, False]
+    assert streamed_tokens == ["Python 3.13 ", "is the latest release [1]."]
+    assert final_payload["trinaxai_answer"] == "Python 3.13 is the latest release [1]."
+    assert all("I could not synthesize" not in token for token in streamed_tokens)
+
+    # When both streaming attempts produce empty output, fallback is emitted exactly once.
+    get_llm_calls.clear()
+    monkeypatch.setattr(
+        research,
+        "get_llm",
+        lambda _model, **kwargs: (
+            get_llm_calls.append(kwargs)
+            or SimpleNamespace(stream_complete=lambda _prompt: iter([SimpleNamespace(delta="")]))
+        ),
+    )
+    empty_events = [
+        event
+        async for event in research._research_stream(
+            ResearchRequest(
+                query="What is the latest stable Python release?",
+                web_search=True,
+                depth=2,
+                think=True,
+                stream=True,
+            )
+        )
+    ]
+    empty_payloads = [json.loads(line[6:]) for line in empty_events[:-1] if line.startswith("data: {")]
+    empty_tokens = [p["choices"][0]["delta"]["content"] for p in empty_payloads if "choices" in p]
+    assert [call["thinking"] for call in get_llm_calls] == [True, False]
+    assert len(empty_tokens) == 1
+    assert empty_tokens[0].startswith("I could not synthesize a complete answer")
+
+
+def test_web_research_explicit_thinking_cancellation_stops_before_and_during_retry(monkeypatch) -> None:
+    monkeypatch.setattr(research.state, "fusion_retriever", None)
+    monkeypatch.setattr(research, "configured_provider", lambda: "duckduckgo")
+    monkeypatch.setattr(research, "_research_decompose", lambda *_args: ["facet"])
+    monkeypatch.setattr(
+        research,
+        "search_web",
+        lambda *_args, **_kwargs: (
+            [{"title": "Python.org", "url": "https://www.python.org/downloads/", "snippet": "Python 3.13 release"}],
+            "duckduckgo",
+        ),
+    )
+    monkeypatch.setattr(research, "read_web_results", lambda rows, **_kwargs: rows)
+
+    # Cancelled during first thinking attempt: never starts retry.
+    cancel_first = research.threading.Event()
+    calls_first: list[bool] = []
+    tokens_first: list[str] = []
+
+    def get_llm_cancel_first(_model, **kwargs):
+        calls_first.append(kwargs["thinking"])
+
+        def stream_complete(_prompt):
+            yield SimpleNamespace(delta="")
+            cancel_first.set()
+            yield SimpleNamespace(delta="")
+
+        return SimpleNamespace(stream_complete=stream_complete)
+
+    monkeypatch.setattr(research, "get_llm", get_llm_cancel_first)
+    first_result = research._research_sync(
+        ResearchRequest(query="Latest Python release", web_search=True, depth=1, think=True),
+        on_token=tokens_first.append,
+        cancel_event=cancel_first,
+    )
+    assert first_result["cancelled"] is True
+    assert calls_first == [True]
+    assert tokens_first == []
+
+    # Cancelled during retry attempt: closes retry stream and does not emit fallback.
+    cancel_retry = research.threading.Event()
+    calls_retry: list[bool] = []
+    closed_retry: list[bool] = []
+    tokens_retry: list[str] = []
+
+    class _CancellingRetryStream:
+        def __iter__(self):
+            yield SimpleNamespace(delta="Python 3.13 ")
+            cancel_retry.set()
+            yield SimpleNamespace(delta="discarded")
+
+        def close(self) -> None:
+            closed_retry.append(True)
+
+    def get_llm_cancel_retry(_model, **kwargs):
+        calls_retry.append(kwargs["thinking"])
+        if kwargs["thinking"]:
+            return SimpleNamespace(stream_complete=lambda _prompt: iter(()))
+        return SimpleNamespace(stream_complete=lambda _prompt: _CancellingRetryStream())
+
+    monkeypatch.setattr(research, "get_llm", get_llm_cancel_retry)
+    retry_result = research._research_sync(
+        ResearchRequest(query="Latest Python release", web_search=True, depth=1, think=True),
+        on_token=tokens_retry.append,
+        cancel_event=cancel_retry,
+    )
+    assert retry_result["cancelled"] is True
+    assert calls_retry == [True, False]
+    assert closed_retry == [True]
+    assert tokens_retry == ["Python 3.13 "]

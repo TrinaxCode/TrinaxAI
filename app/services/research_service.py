@@ -276,6 +276,7 @@ def _research_synthesize(
     depth: int = 1,
     on_token: Callable[[str], None] | None = None,
     cancel_event: threading.Event | None = None,
+    retry_llm_factory: Callable[[], object] | None = None,
 ) -> str:
     """Combine local and web chunks into one grounded, cited answer."""
     if cancel_event is not None and cancel_event.is_set():
@@ -367,28 +368,58 @@ def _research_synthesize(
         f"Sources:\n{source_context}\n\n"
         "Answer:"
     )
-    try:
+    sentinel = "no answer produced."
+
+    def run_attempt(active_llm) -> str:
+        check_cancelled()
         if on_token is None:
-            resp = llm.complete(prompt)
-            answer = (resp.text if hasattr(resp, "text") else str(resp)).strip()
-        else:
-            generated: list[str] = []
-            stream = llm.stream_complete(prompt)
-            try:
-                for chunk in stream:
-                    check_cancelled()
-                    token = getattr(chunk, "delta", None)
-                    if token is None:
-                        token = str(chunk)
-                    if token:
-                        generated.append(token)
-                        on_token(token)
-            finally:
-                close = getattr(stream, "close", None)
-                if close is not None:
-                    close()
-            answer = "".join(generated).strip()
-        if not answer or answer.lower() == "no answer produced.":
+            resp = active_llm.complete(prompt)
+            check_cancelled()
+            return (resp.text if hasattr(resp, "text") else str(resp)).strip()
+        generated: list[str] = []
+        streamed_any = False
+        buffered: list[str] = []
+        stream = active_llm.stream_complete(prompt)
+        try:
+            for chunk in stream:
+                check_cancelled()
+                token = getattr(chunk, "delta", None)
+                if token is None:
+                    token = str(chunk)
+                if not token:
+                    continue
+                generated.append(token)
+                if streamed_any:
+                    on_token(token)
+                    continue
+                # Hold back leading whitespace and sentinel prefixes until visible
+                # non-sentinel text arrives so an empty thinking attempt never leaks
+                # stray text into the stream before a retry or fallback.
+                buffered.append(token)
+                candidate = "".join(buffered).strip().lower()
+                if candidate and not sentinel.startswith(candidate):
+                    streamed_any = True
+                    for part in buffered:
+                        on_token(part)
+                    buffered.clear()
+        finally:
+            close = getattr(stream, "close", None)
+            if close is not None:
+                close()
+        check_cancelled()
+        text = "".join(generated).strip()
+        if not streamed_any and buffered and text and text.lower() != sentinel:
+            for part in buffered:
+                on_token(part)
+        return text
+
+    try:
+        answer = run_attempt(llm)
+        if (not answer or answer.lower() == sentinel) and retry_llm_factory is not None:
+            check_cancelled()
+            LOG.info("Web research synthesis returned empty with thinking enabled; retrying without thinking")
+            answer = run_attempt(retry_llm_factory())
+        if not answer or answer.lower() == sentinel:
             fallback = _research_fallback(chunks, web_search=web_search, language=language)
             if on_token is not None and fallback:
                 on_token(fallback)
@@ -490,15 +521,14 @@ def _research_sync(
         )
         num_ctx = min(config.NUM_CTX, 4096)
         num_predict = max(640 if depth >= 2 else 512, min(spec.num_predict, 768 if depth >= 2 else 512))
+    thinking = (config.TRINAXAI_THINKING_MODE and not use_web) if req.think is None else bool(req.think)
     llm = get_llm(
         model_name,
         keep_alive=req.keep_alive,
         aggressive_quant=req.aggressive_quant,
         num_ctx=num_ctx,
         num_predict=num_predict,
-        thinking=(config.TRINAXAI_THINKING_MODE and not (use_web and depth == 1))
-        if req.think is None
-        else bool(req.think),
+        thinking=thinking,
     )
     # A normal web lookup needs one search and one synthesis. For an explicit
     # deep-research request (depth > 1), plan multiple focused searches so the
@@ -691,17 +721,35 @@ def _research_sync(
                 chunks.append(serialized)
         if not use_web:
             passes += 1
-    answer = _research_synthesize(
-        llm,
-        req.query,
-        sub_questions,
-        chunks,
-        context=req.context or "",
-        web_search=use_web,
-        depth=depth,
-        on_token=on_token,
-        cancel_event=cancel_event,
+    retry_llm_factory = (
+        (
+            lambda: get_llm(
+                model_name,
+                keep_alive=req.keep_alive,
+                aggressive_quant=req.aggressive_quant,
+                num_ctx=num_ctx,
+                num_predict=num_predict,
+                thinking=False,
+            )
+        )
+        if use_web and thinking
+        else None
     )
+    try:
+        answer = _research_synthesize(
+            llm,
+            req.query,
+            sub_questions,
+            chunks,
+            context=req.context or "",
+            web_search=use_web,
+            depth=depth,
+            on_token=on_token,
+            cancel_event=cancel_event,
+            retry_llm_factory=retry_llm_factory,
+        )
+    except _ResearchCancelled:
+        return _cancelled_result(model_name)
     failure_message = external_failure_message("; ".join(web_errors)) if web_errors else ""
     if failure_message:
         answer = (
