@@ -548,7 +548,7 @@ def _run_web_or_research(
     mode: str,
     web_search: bool,
     depth: int,
-    thinking: bool = True,
+    thinking: bool | None = None,
     result_meta: dict[str, Any] | None = None,
 ) -> str:
     """Handle 'web' and 'deep_research' turns via the research endpoint."""
@@ -566,7 +566,7 @@ def _run_web_or_research(
                 web_search=web_search,
                 search_query=search_query,
                 context=context,
-                thinking=thinking,
+                thinking=thinking if thinking is not None else not (web_search and depth == 1),
             )
             if result_meta is not None:
                 result_meta.update(
@@ -601,18 +601,56 @@ def _build_web_query(query: str, history: list[dict[str, str]]) -> tuple[str, st
     import re
 
     current = re.sub(r"\s+", " ", query).strip()
+    # Keep these rules and stop words in sync with buildWebSearchQuery in the PWA.
+    words = re.findall(r"[a-záéíóúüñ]+", current, re.I)
+    stop_words = {
+        word
+        for group in (
+            "who what when where why how which whom whose a an the of to in on at for from with by about as",
+            "is are am was were be been being do does did can could would should will have has had i",
+            "quien quién que qué cuando cuándo donde dónde porqué porque como cómo cual cuál cuales cuáles cuánto cuánta cuántos cuántas",
+            "el la los las un una unos unas de del a al en por para con sin sobre entre es son soy eres está están estan estar fue fueron ser ha han hay",
+        )
+        for word in group.split()
+    }
+    # Title-cased words can name a subject; all-caps role names are not proper names.
+    names_subject = bool(re.search(r"\d", current)) or any(
+        re.match(r"[A-ZÁÉÍÓÚÜÑ][a-záéíóúüñ]", word) for word in words[1:]
+    )
+    content_words = [word for word in words if word.lower() not in stop_words]
+    explicit_reference = bool(
+        re.search(
+            r"\b(it|its|they|their|them|that|those|eso|esa|ese|estos|estas|su|sus)\b"
+            r"|^[¿¡]?\s*(?:and|y|(?:what|how)\s+about|tell\s+me\s+more|qu[eé]\s+tal|cu[eé]ntame\s+m[aá]s)\b",
+            current,
+            re.I,
+        )
+    )
+    depends_on_history = explicit_reference or (not names_subject and len(content_words) <= 2)
     previous = [re.sub(r"\s+", " ", str(m.get("content") or "")).strip() for m in history if m.get("role") == "user"]
-    previous = [t for t in previous if t and t != current][-2:]
+    previous = [t for t in previous if t and t != current][-1:] if depends_on_history else []
     context = "\n".join(f"User: {t}" for t in previous)[-1800:]
     needs_date = bool(
         re.search(
-            r"\b(actual|ahora|hoy|reciente|ultim\w*|temporada|current|latest|today|recent|season)\b", current, re.I
+            r"\b(actual(?:mente)?|ahora|hoy|reciente|últim\w*|temporada|current|latest|today|recent|season)\b",
+            current,
+            re.I,
         )
     )
-    terms = re.sub(r"[¿?¡!.,:;|]+", " ", " ".join([*previous, current]))
+    terms = " ".join(
+        re.sub(
+            r"^\s*(?:busca(?:r)?|consulta|investiga|verifica|search(?:\s+for)?|look\s+up|check)\s+"
+            r"(?:(?:en\s+)?(?:internet|la\s+web|online)\s+)?",
+            "",
+            term,
+            flags=re.I,
+        )
+        for term in [*previous, current]
+    )
+    terms = re.sub(r"[¿?¡!.,:;|]+", " ", terms)
     terms = re.sub(r"\s+", " ", terms).strip()
     date_hint = f" {time.strftime('%Y-%m-%d')}" if needs_date else ""
-    source_hint = " fuente oficial" if re.search(r"[áéíóúñ¿¡]", terms, re.I) else " official source"
+    source_hint = " fuente oficial" if _detect_lang(current) == "es" else " official source"
     return (f"{terms}{date_hint}{source_hint}")[:500], context
 
 
@@ -707,6 +745,7 @@ def _dispatch_turn(
     state: ChatState,
     session: Session,
     user_message: dict[str, Any] | None = None,
+    web_thinking: bool | None = None,
 ) -> None:
     """Execute one user turn in the mode chosen by the router."""
     from trinaxai_cli.router import mode_label
@@ -743,7 +782,7 @@ def _dispatch_turn(
             mode=mode,
             web_search=route.web_search,
             depth=route.depth,
-            thinking=state.thinking,
+            thinking=web_thinking if route.web_search and route.depth == 1 else state.thinking,
             result_meta=research_meta,
         )
         if answer:
@@ -842,6 +881,15 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
             ui.error("chat --file requires --prompt because interactive attachment turns are not supported")
             return 2
         if prompt is not None:
+            if not file_path and prompt.strip().split(maxsplit=1)[:1] == ["/web"]:
+                handled, exit_code = _handle_slash(prompt, messages, client, ui, config, state)
+                if exit_code is not None:
+                    return exit_code
+                if handled:
+                    if not state.pending_input:
+                        return 0
+                    prompt = state.pending_input
+                    state.pending_input = None
             attachment = None
             if file_path:
                 try:
@@ -871,7 +919,17 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
                         user_message=attachment["message"],
                     )
                 else:
-                    _dispatch_turn(prompt, route, messages, client, ui, config, state, session)
+                    _dispatch_turn(
+                        prompt,
+                        route,
+                        messages,
+                        client,
+                        ui,
+                        config,
+                        state,
+                        session,
+                        web_thinking=getattr(args, "thinking", None),
+                    )
             except Exception as exc:  # noqa: BLE001
                 ui.failure("Chat", exc)
                 return 1
@@ -911,6 +969,16 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
                         user = state.pending_input
                         state.pending_input = None
                 route = _resolve_turn_mode(user, state, config, messages)
-                _dispatch_turn(user, route, messages, client, ui, config, state, session)
+                _dispatch_turn(
+                    user,
+                    route,
+                    messages,
+                    client,
+                    ui,
+                    config,
+                    state,
+                    session,
+                    web_thinking=getattr(args, "thinking", None),
+                )
         finally:
             ui.reset_title()

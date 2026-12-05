@@ -85,7 +85,7 @@ export async function runResearch(
       : modelSetting('tc-models-deep', DEFAULT_MODEL_SETTINGS['tc-models-deep']),
     keep_alive: keepAlive,
     aggressive_quant: aggressiveQuantizationEnabled(),
-    think: opts.thinking ?? thinkingModeEnabled(),
+    think: opts.webSearch && opts.depth === 1 ? false : opts.thinking ?? thinkingModeEnabled(),
   };
   const timeoutSignal = AbortSignal.timeout(15 * 60_000);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
@@ -222,11 +222,26 @@ export function buildWebSearchQuery(
   now: Date = new Date(),
 ): { searchQuery: string; context: string } {
   const current = query.replace(/\s+/g, ' ').trim();
-  const previousUserTurns = history
+  // Keep these rules and stop words in sync with _build_web_query in the CLI.
+  const words = current.match(/[a-záéíóúüñ]+/gi) ?? [];
+  const stopWords = new Set((
+    'who what when where why how which whom whose a an the of to in on at for from with by about as '
+    + 'is are am was were be been being do does did can could would should will have has had i '
+    + 'quien quién que qué cuando cuándo donde dónde porqué porque como cómo cual cuál cuales cuáles cuánto cuánta cuántos cuántas '
+    + 'el la los las un una unos unas de del a al en por para con sin sobre entre es son soy eres está están estan estar fue fueron ser ha han hay'
+  ).split(' '));
+  // Title-cased words can name a subject; all-caps role names are not proper names.
+  const namesSubject = /\d/.test(current)
+    || words.slice(1).some((word) => /^[A-ZÁÉÍÓÚÜÑ][a-záéíóúüñ]/.test(word));
+  const contentWords = words.filter((word) => !stopWords.has(word.toLowerCase()));
+  const explicitReference = /\b(it|its|they|their|them|that|those|eso|esa|ese|estos|estas|su|sus)\b/i.test(current)
+    || /^[¿¡]?\s*(?:and|y|(?:what|how)\s+about|tell\s+me\s+more|qu[eé]\s+tal|cu[eé]ntame\s+m[aá]s)\b/i.test(current);
+  const dependsOnHistory = explicitReference || (!namesSubject && contentWords.length <= 2);
+  const previousUserTurns = (dependsOnHistory ? history : [])
     .filter((message) => message.role === 'user')
     .map((message) => (message.displayContent ?? message.content).replace(/\s+/g, ' ').trim())
     .filter((text) => text && text !== current)
-    .slice(-2);
+    .slice(-1);
   const context = previousUserTurns.map((text) => `User: ${text}`).join('\n').slice(-1800);
   const needsCurrentDate = /\b(actual(?:mente)?|ahora|hoy|reciente|últim\w*|temporada|current|latest|today|recent|season)\b/i.test(current);
   const searchTerms = [...previousUserTurns, current]

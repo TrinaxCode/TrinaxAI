@@ -142,6 +142,41 @@ def test_language_research_rendering_and_query_context(monkeypatch) -> None:
     assert context == "User: Fortnite"
 
 
+@pytest.mark.parametrize("current", [
+    "latest stable Python release", "quien es TrinaxCode", "how do I bake sourdough bread at home",
+    "¿cómo preparo pan de masa madre en casa?", "Python 3.14",
+])
+def test_web_query_ignores_unrelated_history(current) -> None:
+    query, context = chat._build_web_query(current, [
+        {"role": "user", "content": "What is 17 plus 25? Reply with the number only."},
+    ])
+    assert "17" not in query and "Reply" not in query
+    assert context == ""
+
+
+@pytest.mark.parametrize("current", [
+    "and its price?", "¿y cuánto cuesta?", "latest season?", "¿En qué temporada están?",
+    "¿cuánto cuesta?", "what about Linux?", "who is the CEO?", "tell me more",
+    "¿qué tal Linux?", "¿cuéntame más?", "¿quién es el director?",
+])
+def test_web_query_retains_dependent_topic(current) -> None:
+    query, context = chat._build_web_query(current, [{"role": "user", "content": "Fortnite"}])
+    assert "Fortnite" in query
+    assert context == "User: Fortnite"
+
+
+@pytest.mark.parametrize("web,depth,thinking,expected", [
+    (True, 1, None, False), (True, 1, True, True), (True, 1, False, False),
+    (True, 2, None, True), (False, 1, None, True),
+])
+def test_web_research_thinking_policy(web, depth, thinking, expected) -> None:
+    client = MagicMock()
+    client.research.return_value = {"answer": "Verified"}
+    kwargs = {} if thinking is None else {"thinking": thinking}
+    chat._run_web_or_research(client, _ui(), "topic", [], mode="web", web_search=web, depth=depth, **kwargs)
+    assert client.research.call_args.kwargs["thinking"] is expected
+
+
 def test_web_research_reports_failure_and_success() -> None:
     ui = _ui()
     client = MagicMock()
@@ -388,7 +423,7 @@ def test_repl_handles_pending_slash_input_then_exit(monkeypatch) -> None:
     monkeypatch.setattr(
         chat,
         "_dispatch_turn",
-        lambda user, *_args: dispatched.append(user),
+        lambda user, *_args, **_kwargs: dispatched.append(user),
     )
 
     result = chat.run(
@@ -408,6 +443,22 @@ def test_repl_handles_pending_slash_input_then_exit(monkeypatch) -> None:
     assert result == 0
     assert dispatched == ["current topic"]
     ui.reset_title.assert_called_once()
+
+
+@pytest.mark.parametrize("thinking,expected", [(None, False), (True, True), (False, False)])
+def test_prompt_web_strips_slash_and_honors_explicit_thinking(monkeypatch, thinking, expected) -> None:
+    session = MagicMock()
+    monkeypatch.setattr(chat, "Session", lambda _name: session)
+    client = MagicMock()
+    client.research.return_value = {"answer": "Verified"}
+    result = chat.run(SimpleNamespace(
+        prompt="/web latest stable Python release", thinking=thinking,
+    ), client, _ui(), CLIConfig())
+    assert result == 0
+    payload = client.research.call_args.kwargs
+    assert payload["query"] == "latest stable Python release"
+    assert "/web" not in payload["search_query"]
+    assert payload["thinking"] is expected
 
 
 def test_a_missing_model_is_named_with_the_command_that_installs_it(monkeypatch) -> None:
