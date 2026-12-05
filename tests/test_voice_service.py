@@ -8,9 +8,12 @@ from __future__ import annotations
 import builtins
 import io
 import os
+import struct
+import subprocess
 import sys
 import threading
 import types
+import wave
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -242,6 +245,7 @@ class TestVoiceService:
             def stop(self):
                 stopped.append(True)
 
+        monkeypatch.setattr(sys, "platform", "linux")
         monkeypatch.setitem(sys.modules, "pyttsx3", types.SimpleNamespace(init=Engine))
         monkeypatch.setattr(config, "VOICE_TTS_MAX_CHARS", 4)
 
@@ -398,6 +402,36 @@ class TestVoiceRoutes:
         assert tts_success.status_code == 200
         assert tts_success.content == b"audio"
 
+    def test_tts_route_returns_501_on_empty_audio_payload(self, client, monkeypatch):
+        monkeypatch.setattr(voice_service, "tts_preferred", lambda: "pyttsx3")
+        monkeypatch.setattr(
+            voice_service,
+            "_tts_pyttsx3",
+            lambda _text, _lang: (_make_padded_empty_aifc(), "audio/wav"),
+        )
+        response = client.post("/v1/voice/tts", json={"text": "hola", "lang": "es"})
+        assert response.status_code == 501
+
+    def test_tts_route_returns_wav_on_macos_from_threadpool(self, client, monkeypatch):
+        valid_wav = _make_wav_bytes(b"\x01\x02\x03\x04")
+
+        def fake_run(cmd, **_kwargs):
+            if "?" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=_SAMPLE_SAY_VOICES.encode("utf-8"), stderr=b"")
+            out_path = cmd[cmd.index("-o") + 1]
+            with open(out_path, "wb") as stream:
+                stream.write(valid_wav)
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(voice_service, "tts_preferred", lambda: "pyttsx3")
+        monkeypatch.setattr(subprocess, "run", fake_run)
+
+        response = client.post("/v1/voice/tts", json={"text": "hola", "lang": "es"})
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("audio/wav")
+        assert response.content == valid_wav
+
 
 def test_pyttsx3_voice_match_uses_language_token_not_substring() -> None:
     from types import SimpleNamespace
@@ -475,3 +509,372 @@ def test_pyttsx3_voice_skips_macos_novelty_voices_and_prefers_natural_ones() -> 
 
     unknown = [voice("Albert", "en_US"), voice("Moira", "en_IE"), voice("Tessa", "en_ZA")]
     assert _pick_pyttsx3_voice(SimpleNamespace(getProperty=lambda _name: unknown), "en").endswith(".Moira")
+
+
+def _make_wav_bytes(frames: bytes, *, sample_rate: int = 22050) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(sample_rate)
+        if frames:
+            wav_file.writeframes(frames)
+    return buf.getvalue()
+
+
+def _make_padded_empty_wav(total_size: int = 4096) -> bytes:
+    fmt = struct.pack("<HHIIHH", 1, 1, 22050, 44100, 2, 16)
+    fmt_chunk = b"fmt " + struct.pack("<I", len(fmt)) + fmt
+    data_chunk = b"data" + struct.pack("<I", 0)
+    fllr_len = total_size - (12 + len(fmt_chunk) + 8 + len(data_chunk))
+    fllr_chunk = b"FLLR" + struct.pack("<I", fllr_len) + (b"\x00" * fllr_len)
+    body = b"WAVE" + fmt_chunk + fllr_chunk + data_chunk
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+def _make_padded_empty_aifc(total_size: int = 4096) -> bytes:
+    fver_chunk = b"FVER" + struct.pack(">I", 4) + struct.pack(">I", 0xA2805140)
+    # COMM: numChannels(2) + numSampleFrames(4)=0 + sampleSize(2) + sampleRate(10) + compType(4) + pstring(2)
+    comm_data = struct.pack(">hIh", 1, 0, 16) + (b"\x00" * 10) + b"NONE\x00\x00"
+    comm_chunk = b"COMM" + struct.pack(">I", len(comm_data)) + comm_data
+    ssnd_chunk = b"SSND" + struct.pack(">I", 8) + struct.pack(">II", 0, 0)
+    fllr_len = total_size - (12 + len(fver_chunk) + len(comm_chunk) + 8 + len(ssnd_chunk))
+    fllr_chunk = b"FLLR" + struct.pack(">I", fllr_len) + (b"\x00" * fllr_len)
+    body = b"AIFC" + fver_chunk + comm_chunk + fllr_chunk + ssnd_chunk
+    return b"FORM" + struct.pack(">I", len(body)) + body
+
+
+_SAMPLE_SAY_VOICES = "\n".join(
+    [
+        "Albert              en_US    # I have a frog in my throat.",
+        "Bad News            en_US    # I sure like being inside this fancy computer",
+        "Daniel              en_GB    # Hello, my name is Daniel.",
+        "Eddy (English (US)) en_US    # Hello! My name is Eddy.",
+        "Eddy (Spanish (Mexico)) es_MX    # ¡Hola! Me llamo Eddy.",
+        "Mónica              es_ES    # Hola, me llamo Mónica y soy una voz española.",
+        "Paulina             es_MX    # Hola, me llamo Paulina y soy una voz española.",
+        "Samantha            en_US    # Hello, my name is Samantha.",
+        "Zarvox              en_US    # That looks like a peaceful planet.",
+    ]
+)
+
+
+def test_macos_say_synthesizes_wav_from_worker_thread_and_respects_limits(monkeypatch, tmp_path) -> None:
+    calls: list[tuple[list[str], dict]] = []
+    out_paths: list[str] = []
+    valid_wav = _make_wav_bytes(b"\x01\x02\x03\x04")
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        if "-v" in cmd and "?" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=_SAMPLE_SAY_VOICES.encode("utf-8"), stderr=b"")
+        out_path = cmd[cmd.index("-o") + 1]
+        out_paths.append(out_path)
+        with open(out_path, "wb") as stream:
+            stream.write(valid_wav)
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(voice_service, "tts_preferred", lambda: "pyttsx3")
+    monkeypatch.setattr(voice_service.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(config, "VOICE_TTS_MAX_CHARS", 10)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    result: list[tuple[bytes, str]] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            result.append(voice_service.synthesize("Hola mundo largo de prueba", "es"))
+        except BaseException as exc:  # pragma: no cover - surfaced by assertion below
+            errors.append(exc)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    thread.join(timeout=5)
+
+    assert not errors
+    assert len(result) == 1
+    audio, content_type = result[0]
+    assert content_type == "audio/wav"
+    assert audio == valid_wav
+    assert audio[:4] == b"RIFF" and audio[8:12] == b"WAVE"
+    assert len(calls) == 2
+
+    list_cmd, list_kwargs = calls[0]
+    assert os.path.isabs(list_cmd[0]) and list_cmd[0].endswith("/say")
+    assert list_cmd[1:] == ["-v", "?"]
+    assert list_kwargs.get("timeout", 0) > 0
+    assert not list_kwargs.get("shell", False)
+
+    say_cmd, say_kwargs = calls[1]
+    assert isinstance(say_cmd, list)
+    assert os.path.isabs(say_cmd[0]) and say_cmd[0].endswith("/say")
+    assert say_cmd[say_cmd.index("-v") + 1] == "Paulina"
+    assert say_cmd[say_cmd.index("-r") + 1] == "175"
+    assert "--data-format=LEI16@22050" in say_cmd
+    assert say_cmd[say_cmd.index("-f") + 1] == "-"
+    assert say_cmd[say_cmd.index("-o") + 1].endswith(".wav")
+    assert say_kwargs.get("timeout", 0) > 0
+    assert not say_kwargs.get("shell", False)
+    assert say_kwargs["input"] == b"Hola mundo"
+    assert len(out_paths) == 1 and not os.path.exists(out_paths[0])
+
+
+def test_macos_say_passes_option_like_and_shell_text_via_stdin_only(monkeypatch) -> None:
+    adversarial = "-v Zarvox --help $(whoami); rm -rf /"
+    captured: list[tuple[list[str], dict]] = []
+    valid_wav = _make_wav_bytes(b"\x10\x20")
+
+    def fake_run(cmd, **kwargs):
+        captured.append((cmd, kwargs))
+        if "?" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=_SAMPLE_SAY_VOICES.encode("utf-8"), stderr=b"")
+        out_path = cmd[cmd.index("-o") + 1]
+        with open(out_path, "wb") as stream:
+            stream.write(valid_wav)
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    audio, content_type = voice_service._tts_pyttsx3(adversarial, "en")
+    assert content_type == "audio/wav"
+    assert audio == valid_wav
+
+    say_cmd, say_kwargs = captured[-1]
+    assert all(adversarial not in part for part in say_cmd)
+    assert "Zarvox" not in say_cmd
+    assert say_cmd[say_cmd.index("-v") + 1] == "Samantha"
+    assert say_cmd[say_cmd.index("-f") + 1] == "-"
+    assert not say_kwargs.get("shell", False)
+    assert say_kwargs["input"] == adversarial.encode("utf-8")
+
+
+def test_macos_say_voice_selection_handles_spaces_parentheses_novelty_and_fallback(monkeypatch) -> None:
+    valid_wav = _make_wav_bytes(b"\x01\x02")
+
+    def run_with_voice_table(voice_table: str, lang: str) -> list[str]:
+        synth_cmds: list[list[str]] = []
+
+        def fake_run(cmd, **_kwargs):
+            if "?" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=voice_table.encode("utf-8"), stderr=b"")
+            synth_cmds.append(cmd)
+            out_path = cmd[cmd.index("-o") + 1]
+            with open(out_path, "wb") as stream:
+                stream.write(valid_wav)
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(subprocess, "run", fake_run)
+        voice_service._tts_pyttsx3("hello", lang)
+        assert len(synth_cmds) == 1
+        return synth_cmds[0]
+
+    # Accented preferred voice wins over novelty and ordinary voices, keeping original name.
+    table_monica = "\n".join(
+        [
+            "Trinoids            es_ES    # Hola",
+            "Eddy (Spanish (Mexico)) es_MX    # ¡Hola! Me llamo Eddy.",
+            "Mónica              es_ES    # Hola, me llamo Mónica.",
+        ]
+    )
+    cmd = run_with_voice_table(table_monica, "es")
+    assert cmd[cmd.index("-v") + 1] == "Mónica"
+
+    # Voice with spaces and nested parentheses beats novelty voices.
+    table_parens = "\n".join(
+        [
+            "Albert              es_ES    # Hola",
+            "Bad News            es_MX    # Hola",
+            "Eddy (Spanish (Mexico)) es_MX    # ¡Hola! Me llamo Eddy.",
+        ]
+    )
+    cmd = run_with_voice_table(table_parens, "es")
+    assert cmd[cmd.index("-v") + 1] == "Eddy (Spanish (Mexico))"
+
+    # Only novelty voices: pick first matching novelty voice rather than none.
+    table_novelty_only = "\n".join(
+        [
+            "Bad News            en_US    # Hi",
+            "Zarvox              en_US    # Hi",
+        ]
+    )
+    cmd = run_with_voice_table(table_novelty_only, "en")
+    assert cmd[cmd.index("-v") + 1] == "Bad News"
+
+    # No matching language: omit -v to fall back to the system default voice.
+    cmd = run_with_voice_table(_SAMPLE_SAY_VOICES, "ja")
+    assert "-v" not in cmd
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_non_macos_keeps_pyttsx3_behaviour(platform: str, monkeypatch) -> None:
+    properties: list[tuple[str, object]] = []
+    valid_wav = _make_wav_bytes(b"\x01\x02")
+
+    class Engine:
+        def getProperty(self, _name):
+            return [SimpleNamespace(id="es-voice", languages=["es"])]
+
+        def setProperty(self, name, value):
+            properties.append((name, value))
+
+        def save_to_file(self, _text, path):
+            self.path = path
+
+        def runAndWait(self):
+            with open(self.path, "wb") as stream:
+                stream.write(valid_wav)
+
+        def stop(self):
+            return None
+
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setitem(sys.modules, "pyttsx3", types.SimpleNamespace(init=Engine))
+    monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("say called")))
+
+    audio, content_type = voice_service._tts_pyttsx3("hola", "es")
+    assert audio == valid_wav
+    assert content_type == "audio/wav"
+    assert ("rate", 175) in properties
+    assert ("voice", "es-voice") in properties
+
+
+def test_macos_say_raises_runtime_error_on_failure_timeout_and_empty_audio(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(voice_service.tempfile, "tempdir", str(tmp_path))
+
+    # Non-zero exit code
+    def fail_run(cmd, **_kwargs):
+        if "?" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+        return subprocess.CompletedProcess(cmd, 1, stdout=b"", stderr=b"Audio error")
+
+    monkeypatch.setattr(subprocess, "run", fail_run)
+    with pytest.raises(RuntimeError):
+        voice_service._tts_pyttsx3("hola", "es")
+    assert list(tmp_path.iterdir()) == []
+
+    # Timeout
+    def timeout_run(cmd, **_kwargs):
+        if "?" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+        raise subprocess.TimeoutExpired(cmd, timeout=1)
+
+    monkeypatch.setattr(subprocess, "run", timeout_run)
+    with pytest.raises(RuntimeError):
+        voice_service._tts_pyttsx3("hola", "es")
+    assert list(tmp_path.iterdir()) == []
+
+    # Missing binary / OSError
+    def missing_run(_cmd, **_kwargs):
+        raise FileNotFoundError("/usr/bin/say")
+
+    monkeypatch.setattr(subprocess, "run", missing_run)
+    with pytest.raises(RuntimeError):
+        voice_service._tts_pyttsx3("hola", "es")
+    assert list(tmp_path.iterdir()) == []
+
+    # Exit 0 but wrote 4096-byte empty WAV / AIFF-C / 0 bytes
+    for bad_payload in (b"", _make_wav_bytes(b""), _make_padded_empty_wav(), _make_padded_empty_aifc()):
+
+        def bad_audio_run(cmd, _payload=bad_payload, **_kwargs):
+            if "?" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+            out_path = cmd[cmd.index("-o") + 1]
+            with open(out_path, "wb") as stream:
+                stream.write(_payload)
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        monkeypatch.setattr(subprocess, "run", bad_audio_run)
+        with pytest.raises(RuntimeError):
+            voice_service._tts_pyttsx3("hola", "es")
+        assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "empty_payload",
+    [
+        b"",
+        _make_wav_bytes(b""),
+        _make_padded_empty_wav(),
+        _make_padded_empty_aifc(),
+    ],
+    ids=["zero-bytes", "empty-wav-header", "padded-empty-wav", "padded-empty-aifc"],
+)
+def test_empty_or_header_only_audio_raises_runtime_error_across_backends(
+    empty_payload: bytes, tmp_path, monkeypatch
+) -> None:
+    # 1. pyttsx3 on Linux
+    stopped: list[bool] = []
+
+    class EmptyEngine:
+        def getProperty(self, _name):
+            return []
+
+        def setProperty(self, _name, _value):
+            return None
+
+        def save_to_file(self, _text, path):
+            self.path = path
+
+        def runAndWait(self):
+            with open(self.path, "wb") as stream:
+                stream.write(empty_payload)
+
+        def stop(self):
+            stopped.append(True)
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setitem(sys.modules, "pyttsx3", types.SimpleNamespace(init=EmptyEngine))
+    with pytest.raises(RuntimeError):
+        voice_service._tts_pyttsx3("hello", "en")
+    assert stopped == [True]
+
+    # 2. coqui
+    class EmptyCoqui:
+        def __init__(self, _model):
+            return None
+
+        def tts_to_file(self, *, text, file_path):
+            del text
+            with open(file_path, "wb") as stream:
+                stream.write(empty_payload)
+
+    package = types.ModuleType("TTS")
+    api = types.ModuleType("TTS.api")
+    api.TTS = EmptyCoqui
+    monkeypatch.setitem(sys.modules, "TTS", package)
+    monkeypatch.setitem(sys.modules, "TTS.api", api)
+    monkeypatch.setenv("TRINAXAI_COQUI_MODEL", "test-model")
+    with pytest.raises(RuntimeError):
+        voice_service._tts_coqui("hello", "en")
+
+    # 3. synthesize() wrapper rejects empty audio from any backend
+    monkeypatch.setattr(voice_service, "tts_preferred", lambda: "pyttsx3")
+    monkeypatch.setattr(voice_service, "_tts_pyttsx3", lambda _text, _lang: (empty_payload, "audio/wav"))
+    with pytest.raises(RuntimeError):
+        voice_service.synthesize("hello", "en")
+
+
+def test_piper_raises_runtime_error_when_zero_frames_written(tmp_path, monkeypatch) -> None:
+    models = tmp_path / "piper"
+    models.mkdir()
+    (models / "en_US-test.onnx").write_bytes(b"model")
+
+    def write_header_only(_text, wav_file):
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(16000)
+
+    module = types.SimpleNamespace(
+        PiperVoice=SimpleNamespace(load=lambda _path: SimpleNamespace(synthesize_wav=write_header_only))
+    )
+    monkeypatch.setitem(sys.modules, "piper", module)
+    monkeypatch.setattr(config, "PERSIST_DIR", str(tmp_path))
+    monkeypatch.delenv("TRINAXAI_PIPER_MODEL", raising=False)
+
+    with pytest.raises(RuntimeError):
+        voice_service._tts_piper("hello", "en")

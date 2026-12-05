@@ -13,8 +13,12 @@ import io
 import logging
 import os
 import re
+import struct
+import subprocess
+import sys
 import tempfile
 import threading
+import unicodedata
 import wave
 from typing import Any
 
@@ -189,6 +193,11 @@ _NOVELTY_VOICES = frozenset(
     }
 )
 _PREFERRED_VOICES = ("samantha", "alex", "daniel", "karen", "paulina", "monica", "jorge", "juan", "diego")
+_TTS_RATE = 175
+_MACOS_SAY_BIN = "/usr/bin/say"
+_MACOS_SAY_TIMEOUT = 30
+_MACOS_SAY_VOICES_TIMEOUT = 10
+_SAY_VOICE_LINE_RE = re.compile(r"^(?P<name>.+?)\s+(?P<locale>[A-Za-z]{2,3}(?:[_-][A-Za-z0-9]+)*)$")
 
 
 def _voice_name(voice: Any) -> str:
@@ -196,6 +205,81 @@ def _voice_name(voice: Any) -> str:
     if name:
         return name
     return str(getattr(voice, "id", "")).rsplit(".", 1)[-1].lower()
+
+
+def _normalize_voice_name(name: str) -> str:
+    folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    return folded.split("(", 1)[0].strip().lower()
+
+
+def _voice_rank(name: str) -> int:
+    normalized = _normalize_voice_name(name)
+    if normalized in _NOVELTY_VOICES:
+        return len(_PREFERRED_VOICES) + 1
+    # Listed names first, in the order of the list; any other voice sits between.
+    return _PREFERRED_VOICES.index(normalized) if normalized in _PREFERRED_VOICES else len(_PREFERRED_VOICES)
+
+
+def _wav_has_audio_data(data: bytes) -> bool:
+    """Return True if a RIFF/WAVE payload contains at least one byte of audio data."""
+    offset = 12
+    total = len(data)
+    while offset + 8 <= total:
+        chunk_id = data[offset : offset + 4]
+        chunk_size = struct.unpack_from("<I", data, offset + 4)[0]
+        payload_start = offset + 8
+        if chunk_id == b"data":
+            available = max(0, total - payload_start)
+            return min(chunk_size, available) > 0
+        offset = payload_start + chunk_size + (chunk_size & 1)
+    return False
+
+
+def _aiff_has_audio_data(data: bytes) -> bool:
+    """Return True if an AIFF/AIFF-C payload contains at least one frame and audio byte."""
+    offset = 12
+    total = len(data)
+    num_frames: int | None = None
+    has_ssnd_audio = False
+    while offset + 8 <= total:
+        chunk_id = data[offset : offset + 4]
+        chunk_size = struct.unpack_from(">I", data, offset + 4)[0]
+        payload_start = offset + 8
+        available = max(0, total - payload_start)
+        effective_size = min(chunk_size, available)
+        if chunk_id == b"COMM" and effective_size >= 6:
+            num_frames = struct.unpack_from(">I", data, payload_start + 2)[0]
+        elif chunk_id == b"SSND" and effective_size > 8:
+            # SSND begins with 8 bytes (offset + blockSize) before the sound data.
+            has_ssnd_audio = True
+        offset = payload_start + chunk_size + (chunk_size & 1)
+    if not has_ssnd_audio:
+        return False
+    return num_frames is None or num_frames > 0
+
+
+def _has_audio_data(data: bytes) -> bool:
+    """Return True if *data* contains actual audio payload, not just empty bytes or a header."""
+    if not data:
+        return False
+    if data[:4] == b"RIFF":
+        if len(data) < 12:
+            return False
+        if data[8:12] == b"WAVE":
+            return _wav_has_audio_data(data)
+    if data[:4] == b"FORM":
+        if len(data) < 12:
+            return False
+        if data[8:12] in (b"AIFF", b"AIFC"):
+            return _aiff_has_audio_data(data)
+    return True
+
+
+def _require_audio_data(data: bytes, backend: str) -> bytes:
+    """Raise RuntimeError if *data* contains no audio payload."""
+    if not _has_audio_data(data):
+        raise RuntimeError(f"TTS backend '{backend}' produced no audio data")
+    return data
 
 
 def _pick_pyttsx3_voice(engine: Any, lang: str) -> str | None:
@@ -221,25 +305,114 @@ def _pick_pyttsx3_voice(engine: Any, lang: str) -> str | None:
     if not matches:
         return None
 
-    def rank(voice: Any) -> int:
-        name = _voice_name(voice)
-        if name in _NOVELTY_VOICES:
-            return len(_PREFERRED_VOICES) + 1
-        # Listed names first, in the order of the list; any other voice sits between.
-        return _PREFERRED_VOICES.index(name) if name in _PREFERRED_VOICES else len(_PREFERRED_VOICES)
+    return str(min(matches, key=lambda v: _voice_rank(_voice_name(v))).id)  # min() keeps the first of equals
 
-    return str(min(matches, key=rank).id)  # min() keeps the first of equals
+
+def _parse_macos_voices(output: str) -> list[tuple[str, str]]:
+    """Parse ``say -v '?'`` output lines into ``(name, locale)`` pairs."""
+    voices: list[tuple[str, str]] = []
+    for line in output.splitlines():
+        if "#" not in line:
+            continue
+        head = line.split("#", 1)[0].strip()
+        match = _SAY_VOICE_LINE_RE.match(head)
+        if match:
+            voices.append((match.group("name").strip(), match.group("locale")))
+    return voices
+
+
+def _pick_macos_voice(lang: str) -> str | None:
+    """Choose a macOS ``say`` voice matching *lang* using the pyttsx3 preference rules."""
+    base = lang.strip().lower()[:2]
+    if not base:
+        return None
+    try:
+        result = subprocess.run(
+            [_MACOS_SAY_BIN, "-v", "?"],
+            capture_output=True,
+            timeout=_MACOS_SAY_VOICES_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        LOG.warning("Failed to list macOS say voices: %s", exc)
+        return None
+    if result.returncode != 0:
+        LOG.warning("macOS say -v '?' exited with code %s", result.returncode)
+        return None
+
+    raw_stdout = result.stdout
+    output = raw_stdout.decode("utf-8", errors="replace") if isinstance(raw_stdout, bytes) else (raw_stdout or "")
+    matches = [
+        name for name, locale in _parse_macos_voices(output) if re.match(rf"{re.escape(base)}(?![a-z])", locale.lower())
+    ]
+    if not matches:
+        return None
+    return min(matches, key=_voice_rank)  # min() keeps the first of equals
+
+
+def _tts_macos_say(text: str, lang: str) -> tuple[bytes, str]:
+    """Synthesize speech on macOS using ``/usr/bin/say`` in a subprocess and return WAV bytes."""
+    if len(text) > config.VOICE_TTS_MAX_CHARS:
+        text = text[: config.VOICE_TTS_MAX_CHARS]
+
+    voice = _pick_macos_voice(lang)
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+        out_path = tmp.name
+
+    cmd = [_MACOS_SAY_BIN]
+    if voice:
+        cmd.extend(["-v", voice])
+    cmd.extend(["-r", str(_TTS_RATE), "-o", out_path, "--data-format=LEI16@22050", "-f", "-"])
+
+    try:
+        try:
+            result = subprocess.run(
+                cmd,
+                input=text.encode("utf-8"),
+                capture_output=True,
+                timeout=_MACOS_SAY_TIMEOUT,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"macOS say timed out after {_MACOS_SAY_TIMEOUT}s") from exc
+        except OSError as exc:
+            raise RuntimeError(f"macOS say failed to execute: {exc}") from exc
+
+        if result.returncode != 0:
+            raw_stderr = result.stderr
+            stderr = (
+                raw_stderr.decode("utf-8", errors="replace").strip()
+                if isinstance(raw_stderr, bytes)
+                else str(raw_stderr or "").strip()
+            )
+            detail = f": {stderr}" if stderr else ""
+            raise RuntimeError(f"macOS say exited with code {result.returncode}{detail}")
+
+        try:
+            with open(out_path, "rb") as f:
+                audio = f.read()
+        except OSError as exc:
+            raise RuntimeError(f"macOS say failed to read audio file: {exc}") from exc
+    finally:
+        _cleanup_temp(out_path)
+
+    if not (len(audio) >= 12 and audio[:4] == b"RIFF" and audio[8:12] == b"WAVE" and _wav_has_audio_data(audio)):
+        raise RuntimeError("macOS say produced no valid WAV audio data")
+    return audio, "audio/wav"
 
 
 def _tts_pyttsx3(text: str, lang: str) -> tuple[bytes, str]:
-    """Synthesize speech with pyttsx3 and return WAV bytes."""
+    """Synthesize speech with pyttsx3 (or macOS ``say`` on Darwin) and return WAV bytes."""
+    if sys.platform == "darwin":
+        return _tts_macos_say(text, lang)
+
     import pyttsx3
 
     if len(text) > config.VOICE_TTS_MAX_CHARS:
         text = text[: config.VOICE_TTS_MAX_CHARS]
 
     engine = pyttsx3.init()
-    engine.setProperty("rate", 175)
+    engine.setProperty("rate", _TTS_RATE)
     voice_id = _pick_pyttsx3_voice(engine, lang)
     if voice_id:
         engine.setProperty("voice", voice_id)
@@ -250,10 +423,11 @@ def _tts_pyttsx3(text: str, lang: str) -> tuple[bytes, str]:
         engine.save_to_file(text, out_path)
         engine.runAndWait()
         with open(out_path, "rb") as f:
-            return f.read(), "audio/wav"
+            audio = f.read()
     finally:
         _cleanup_temp(out_path)
         engine.stop()
+    return _require_audio_data(audio, "pyttsx3"), "audio/wav"
 
 
 def _find_piper_model(model_dir: str, lang: str) -> str | None:
@@ -280,7 +454,7 @@ def _tts_piper(text: str, lang: str) -> tuple[bytes, str]:
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as wav_file:
         PiperVoice.load(model_path).synthesize_wav(text, wav_file)
-    return buffer.getvalue(), "audio/wav"
+    return _require_audio_data(buffer.getvalue(), "piper"), "audio/wav"
 
 
 def _tts_coqui(text: str, lang: str) -> tuple[bytes, str]:
@@ -299,9 +473,10 @@ def _tts_coqui(text: str, lang: str) -> tuple[bytes, str]:
     try:
         tts.tts_to_file(text=text, file_path=out_path)
         with open(out_path, "rb") as f:
-            return f.read(), "audio/wav"
+            audio = f.read()
     finally:
         _cleanup_temp(out_path)
+    return _require_audio_data(audio, "coqui"), "audio/wav"
 
 
 def synthesize(text: str, lang: str = "es") -> tuple[bytes, str]:
@@ -316,9 +491,11 @@ def synthesize(text: str, lang: str = "es") -> tuple[bytes, str]:
     """
     preferred = tts_preferred()
     if preferred == "piper":
-        return _tts_piper(text, lang)
-    if preferred == "coqui":
-        return _tts_coqui(text, lang)
-    if preferred == "pyttsx3":
-        return _tts_pyttsx3(text, lang)
-    raise RuntimeError("No local TTS backend available")
+        audio, content_type = _tts_piper(text, lang)
+    elif preferred == "coqui":
+        audio, content_type = _tts_coqui(text, lang)
+    elif preferred == "pyttsx3":
+        audio, content_type = _tts_pyttsx3(text, lang)
+    else:
+        raise RuntimeError("No local TTS backend available")
+    return _require_audio_data(audio, preferred), content_type
