@@ -292,20 +292,22 @@ def trust_refreshed_certificate(root: Path, used_mkcert: bool) -> list[str]:
     if system == "Darwin":
         keychain = Path.home() / "Library" / "Keychains" / "login.keychain-db"
         # The user domain (no -d) needs only the login password; macOS may show a prompt.
+        # Self-signed leaf server certs (CA:FALSE) need trustAsRoot rather than trustRoot.
         if _run_quiet(
-            ["security", "add-trusted-cert", "-r", "trustRoot", "-k", str(keychain), str(certificate)], timeout=180
+            ["security", "add-trusted-cert", "-r", "trustAsRoot", "-k", str(keychain), str(certificate)], timeout=180
         ):
             return []
         return [
             "Could not trust the new certificate in the macOS keychain. Run: "
-            f"security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db {certificate}"
+            f"security add-trusted-cert -r trustAsRoot -k ~/Library/Keychains/login.keychain-db {certificate}"
         ]
     if system == "Windows":
+        escaped_certificate = str(certificate).replace("'", "''")
         command = [
             "powershell",
             "-NoProfile",
             "-Command",
-            f"Import-Certificate -FilePath '{certificate}' -CertStoreLocation Cert:\\CurrentUser\\Root | Out-Null",
+            f"Import-Certificate -FilePath '{escaped_certificate}' -CertStoreLocation Cert:\\CurrentUser\\Root | Out-Null",
         ]
         if _run_quiet(command, timeout=180):
             return []
@@ -321,7 +323,7 @@ def trust_refreshed_certificate(root: Path, used_mkcert: bool) -> list[str]:
             _run_quiet([certutil, "-d", f"sql:{database}", "-N", "--empty-password"], timeout=30)
         _run_quiet([certutil, "-d", f"sql:{database}", "-D", "-n", _CERT_NAME], timeout=30)
         if _run_quiet(
-            [certutil, "-d", f"sql:{database}", "-A", "-t", "C,,", "-n", _CERT_NAME, "-i", str(certificate)], timeout=30
+            [certutil, "-d", f"sql:{database}", "-A", "-t", "P,,", "-n", _CERT_NAME, "-i", str(certificate)], timeout=30
         ):
             return [
                 "Chrome/Chromium trust the new certificate. For the system store and Firefox, import "

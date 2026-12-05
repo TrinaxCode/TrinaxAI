@@ -55,3 +55,117 @@ def test_external_ollama_is_not_marked_as_owned(monkeypatch, tmp_path: Path) -> 
 
     assert state.running
     assert persisted["ollama_owned"] is False
+
+
+def _make_handler(path: str, *, method: str = "GET", headers: dict[str, str] | None = None, peer: str = "127.0.0.1"):
+    sent: list[tuple[int, bytes, str]] = []
+    server = SimpleNamespace(
+        tls_enabled=False,
+        server_port=3334,
+        recovery_token="secret-token",
+        start_normal=lambda: None,
+    )
+    handler = recovery_server.RecoveryHandler.__new__(recovery_server.RecoveryHandler)
+    handler.path = path
+    handler.command = method
+    handler.headers = headers or {}
+    handler.client_address = (peer, 54321)
+    handler.server = server
+    handler._send = lambda status, body, content_type="text/html; charset=utf-8": sent.append(
+        (status, body, content_type)
+    )
+    return handler, sent
+
+
+def test_recovery_handler_returns_404_for_api_paths_and_html_for_pages() -> None:
+    for api_path in ("/api", "/api/network", "/api/network?poll=1", "/api/rag/health", "relative"):
+        handler, sent = _make_handler(api_path)
+        handler.do_GET()
+        assert sent == [(404, b'{"ok":false}', "application/json")], api_path
+
+    health_handler, health_sent = _make_handler("/api/recovery/health")
+    health_handler.do_GET()
+    assert health_sent == [(200, b'{"ok":true,"state":"stopped"}', "application/json")]
+
+    page_handler, page_sent = _make_handler("/", headers={"Accept-Language": "es-AR"})
+    page_handler.do_GET()
+    assert page_sent[0][0] == 200
+    assert page_sent[0][2].startswith("text/html")
+
+
+def test_recovery_post_start_spawns_non_daemon_thread(monkeypatch) -> None:
+    created: list[dict[str, object]] = []
+
+    class FakeThread:
+        def __init__(self, *, target, daemon):
+            created.append({"target": target, "daemon": daemon, "started": False})
+
+        def start(self) -> None:
+            created[-1]["started"] = True
+
+    monkeypatch.setattr(recovery_server.threading, "Thread", FakeThread)
+    handler, sent = _make_handler(
+        "/api/recovery/start",
+        method="POST",
+        headers={"X-Recovery-Token": "secret-token", "Origin": "http://localhost:3334"},
+    )
+    handler.do_POST()
+    assert sent == [(202, b'{"ok":true,"state":"starting"}', "application/json")]
+    assert len(created) == 1
+    assert created[0]["daemon"] is False
+    assert created[0]["started"] is True
+
+
+def test_recovery_run_closes_all_servers_before_setting_stop_complete(monkeypatch, tmp_path: Path) -> None:
+    events: list[tuple[str, str]] = []
+
+    class FakeEvent:
+        def __init__(self, label: str) -> None:
+            self.label = label
+
+        def set(self) -> None:
+            events.append(("set", self.label))
+
+    class FakeServer:
+        def __init__(self, address, _handler, _root) -> None:
+            self.label = address[0]
+            self.recovery_token = ""
+            self.tls_enabled = False
+            self.shutdown_all = self.shutdown
+            self.stop_complete = FakeEvent(self.label)
+
+        def serve_forever(self) -> None:
+            return None
+
+        def shutdown(self) -> None:
+            return None
+
+        def server_close(self) -> None:
+            events.append(("close", self.label))
+
+    monkeypatch.delenv("TRINAXAI_PWA_PORT", raising=False)
+    monkeypatch.setattr(recovery_server, "RecoveryServer", FakeServer)
+    monkeypatch.setattr(recovery_server, "IPv6RecoveryServer", FakeServer)
+    assert recovery_server.run(str(tmp_path)) == 0
+    close_indices = [idx for idx, (kind, _label) in enumerate(events) if kind == "close"]
+    set_indices = [idx for idx, (kind, _label) in enumerate(events) if kind == "set"]
+    assert len(close_indices) == 2
+    assert len(set_indices) == 2
+    assert max(close_indices) < min(set_indices)
+
+
+def test_recovery_pwa_port_reads_dotenv_fallback(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("TRINAXAI_PWA_PORT", raising=False)
+    assert recovery_server._pwa_port(tmp_path) == 3334
+
+    (tmp_path / ".env").write_text("# comment\nINVALID\nOTHER=1\nTRINAXAI_PWA_PORT='4455'\n", encoding="utf-8")
+    assert recovery_server._pwa_port(tmp_path) == 4455
+
+    (tmp_path / ".env").write_text("TRINAXAI_PWA_PORT=99999\n", encoding="utf-8")
+    assert recovery_server._pwa_port(tmp_path) == 3334
+
+    (tmp_path / ".env").write_text("TRINAXAI_PWA_PORT=not-a-port\n", encoding="utf-8")
+    assert recovery_server._pwa_port(tmp_path) == 3334
+
+    monkeypatch.setenv("TRINAXAI_PWA_PORT", "4321")
+    assert recovery_server._pwa_port(tmp_path) == 4321

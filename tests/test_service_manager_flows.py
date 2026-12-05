@@ -597,6 +597,7 @@ def test_windows_executable_and_systemd_status_edges(monkeypatch, tmp_path: Path
 
 def test_recovery_supervisor_and_port_edges(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(sm.sys, "platform", "linux")
+    monkeypatch.setattr(sm.os, "name", "posix")
     storage = tmp_path / "storage"
     storage.mkdir()
     pid_file = storage / "recovery.pid"
@@ -919,3 +920,181 @@ def test_windows_stop_matches_production_pwa_and_skips_self_and_parent(monkeypat
     assert "chat-pwa\\server.mjs" in scripts[0]
     assert "$_.ProcessId -ne 4242" in scripts[0]
     assert "$_.ProcessId -ne 1313" in scripts[0]
+
+
+def test_start_all_and_start_ai_stop_recovery_before_privileged_wrapper(monkeypatch, tmp_path: Path) -> None:
+    order: list[str] = []
+    elevated_all = [sm.ProcessState("start-all", True)]
+    elevated_ai = [sm.ProcessState("start-ai", True)]
+    monkeypatch.setattr(
+        sm, "_stop_recovery", lambda _base: order.append("stop_recovery") or sm.ProcessState("recovery", False)
+    )
+    monkeypatch.setattr(
+        sm,
+        "_try_privileged_wrapper",
+        lambda _base, action: (
+            order.append(f"wrapper:{action}") or (elevated_all if action == "start-all" else elevated_ai)
+        ),
+    )
+
+    assert sm.start_all(str(tmp_path)) is elevated_all
+    assert sm.start_ai(str(tmp_path)) is elevated_ai
+    assert order == ["stop_recovery", "wrapper:start-all", "stop_recovery", "wrapper:start-ai"]
+
+
+def test_privileged_stop_all_keeps_stopping_state_and_skips_non_root_systemd_disable(
+    monkeypatch, tmp_path: Path
+) -> None:
+    wrapper = tmp_path / "wrapper"
+    wrapper.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sm, "PRIVILEGED_LIFECYCLE_WRAPPER", wrapper)
+    monkeypatch.setattr(sm.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(sm.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(sm.os, "access", lambda *_args: True)
+    monkeypatch.setattr(sm.shutil, "which", lambda _name: "/usr/bin/sudo")
+    monkeypatch.setattr(sm.subprocess, "run", lambda *_args, **_kwargs: _completed(0, stdout="ok"))
+
+    elevated = sm._try_privileged_wrapper(str(tmp_path), "stop-all")
+    assert elevated is not None
+    assert sm._read_service_state(str(tmp_path))["system_state"] == "stopping"
+
+    disable_calls: list[bool] = []
+    monkeypatch.setattr(sm, "_try_privileged_wrapper", lambda *_args: elevated)
+    monkeypatch.setattr(sm, "_set_ai_systemd_enabled", lambda enabled, **_k: disable_calls.append(enabled) or [])
+    monkeypatch.setattr(
+        sm,
+        "_backend",
+        SimpleNamespace(
+            stop=lambda name: sm.ProcessState(name, False),
+            status=lambda name: sm.ProcessState(name, False),
+        ),
+    )
+    monkeypatch.setattr(sm, "_wait_port_free", lambda: True)
+
+    sm.stop_all_for_base(str(tmp_path), start_recovery=False)
+    assert disable_calls == []
+    assert sm._read_service_state(str(tmp_path))["system_state"] == "stopped_by_user"
+
+
+def test_recovery_pid_uses_process_is_alive_without_os_kill_on_windows(monkeypatch, tmp_path: Path) -> None:
+    storage = tmp_path / "storage"
+    storage.mkdir()
+    pid_file = storage / "recovery.pid"
+    pid_file.write_text("456", encoding="ascii")
+    monkeypatch.setattr(sm.sys, "platform", "win32")
+    monkeypatch.setattr(sm.os, "kill", lambda *_args: (_ for _ in ()).throw(AssertionError("os.kill called")))
+    monkeypatch.setattr(sm, "_process_is_alive", lambda pid: pid == 456)
+
+    assert sm._recovery_pid(str(tmp_path)) == 456
+    assert pid_file.exists()
+
+    monkeypatch.setattr(sm, "_process_is_alive", lambda _pid: False)
+    assert sm._recovery_pid(str(tmp_path)) is None
+    assert not pid_file.exists()
+
+
+def test_start_recovery_closes_log_handle_and_passes_service_env(monkeypatch, tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text("TRINAXAI_PWA_PORT=4567\n", encoding="utf-8")
+    monkeypatch.delenv("TRINAXAI_PWA_PORT", raising=False)
+    monkeypatch.setattr(sm, "_recovery_pid", lambda _base: None)
+    captured: list[dict[str, object]] = []
+
+    def fake_popen(_command, **kwargs):
+        captured.append(kwargs)
+        return SimpleNamespace(pid=88)
+
+    monkeypatch.setattr(sm.subprocess, "Popen", fake_popen)
+    result = sm._start_recovery(str(tmp_path))
+    assert result.running and result.pid == 88
+    assert captured[0]["env"]["TRINAXAI_PWA_PORT"] == "4567"  # type: ignore[index]
+    assert captured[0]["stdout"].closed is True  # type: ignore[attr-defined]
+
+
+def test_launchctl_status_distinguishes_running_pid_from_crashed_agent(monkeypatch, tmp_path: Path) -> None:
+    label = "com.trinaxai.rag_api"
+    plist = tmp_path / "Library" / "LaunchAgents" / f"{label}.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sm.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(sm, "_pgrep_status", lambda name: sm.ProcessState(name, False, detail="not found"))
+    backend = sm._LaunchctlBackend()
+
+    monkeypatch.setattr(
+        sm.subprocess,
+        "run",
+        lambda *_args, **_kwargs: _completed(0, stdout='{\n\t"Label" = "com.trinaxai.rag_api";\n\t"PID" = 9876;\n};\n'),
+    )
+    running = backend.status("rag_api")
+    assert running.running is True and running.pid == 9876
+
+    monkeypatch.setattr(
+        sm.subprocess,
+        "run",
+        lambda *_args, **_kwargs: _completed(
+            0, stdout='{\n\t"Label" = "com.trinaxai.rag_api";\n\t"LastExitStatus" = 256;\n};\n'
+        ),
+    )
+    assert backend.status("rag_api").running is False
+
+
+def test_reload_network_falls_back_on_non_root_linux_and_preserves_external_ollama(monkeypatch, tmp_path: Path) -> None:
+    stopped: list[str] = []
+    monkeypatch.setattr(sm, "_try_privileged_wrapper", lambda *_args: None)
+    monkeypatch.setattr(sm.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(sm.shutil, "which", lambda name: "/usr/bin/systemctl" if name == "systemctl" else None)
+    monkeypatch.setattr(sm, "_run_systemctl", lambda *_args, **_kwargs: _completed(1, stderr="not authorized"))
+    monkeypatch.setattr(
+        sm, "_backend", SimpleNamespace(stop=lambda name: stopped.append(name) or sm.ProcessState(name, False))
+    )
+    monkeypatch.setattr(sm, "start_all", lambda _base: [sm.ProcessState("rag_api", True)])
+    monkeypatch.setattr(sm.time, "sleep", lambda _seconds: None)
+
+    sm._write_service_state(str(tmp_path), ollama_owned=False)
+    sm.reload_network(str(tmp_path))
+    assert "ollama" not in stopped
+    assert sm.FRONTEND_SERVICE in stopped and "rag_api" in stopped
+
+    stopped.clear()
+    sm._write_service_state(str(tmp_path), ollama_owned=True)
+    sm.reload_network(str(tmp_path))
+    assert "ollama" in stopped
+
+
+def test_frontend_https_probe_aligns_with_server_mjs(monkeypatch, tmp_path: Path) -> None:
+    cert_dir = tmp_path / "chat-pwa" / "certs"
+    cert_dir.mkdir(parents=True)
+    assert sm._frontend_uses_https(str(tmp_path), {"TRINAXAI_RAG_HTTPS": "0"}) is False
+
+    pfx = cert_dir / "trinaxai-local.pfx"
+    pfx.write_bytes(b"pfx")
+    assert sm._frontend_uses_https(str(tmp_path), {"TRINAXAI_RAG_HTTPS": "0"}) is True
+    assert sm._frontend_uses_https(str(tmp_path), {"CI": "true"}) is False
+
+    pfx.unlink()
+    (cert_dir / "localhost-key.pem").write_text("key", encoding="utf-8")
+    (cert_dir / "localhost.pem").write_text("cert", encoding="utf-8")
+    assert sm._frontend_uses_https(str(tmp_path), {"TRINAXAI_RAG_HTTPS": "0"}) is True
+
+    probed_urls: list[str] = []
+    monkeypatch.setattr(
+        sm,
+        "_backend",
+        SimpleNamespace(
+            status=lambda name: sm.ProcessState(name, False),
+            start=lambda name, **_kwargs: sm.ProcessState(name, True, pid=5, detail="started"),
+        ),
+    )
+    monkeypatch.setattr(
+        sm,
+        "_service_specs",
+        lambda _base: {
+            sm.FRONTEND_SERVICE: {
+                "command": ["node", "server.mjs"],
+                "env": {"TRINAXAI_RAG_HTTPS": "0", "TRINAXAI_PWA_PORT": "3334"},
+            }
+        },
+    )
+    monkeypatch.setattr(sm, "_wait_for_http", lambda url, **_kwargs: probed_urls.append(url) or True)
+    result = sm._start_named(str(tmp_path), sm.FRONTEND_SERVICE)
+    assert result.running is True
+    assert probed_urls == ["https://127.0.0.1:3334/"]

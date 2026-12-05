@@ -70,7 +70,10 @@ def migrate_profile_env(path: str | os.PathLike[str], *, fallback: str = "") -> 
         return False
     temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
     try:
-        temporary.write_text("".join(lines), encoding="utf-8")
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write("".join(lines))
+        os.chmod(temporary, 0o600)
         os.replace(temporary, target)
     except OSError:
         try:
@@ -540,30 +543,39 @@ def source_id_for_root(root: str, *, explicit_id: str | None = None) -> str:
 def _process_is_alive(pid: int) -> bool:
     if pid <= 0:
         return False
-    if os.name == "nt":
-        if sys.platform == "win32":
-            try:
-                os.kill(pid, 0)
-            except PermissionError:
-                return True
-            except OSError:
-                pass
+    if os.name == "nt" or sys.platform == "win32":
+        # Never call os.kill(pid, 0) on Windows: it maps to CTRL_C_EVENT and can
+        # terminate live processes or fail with WinError 6 on detached processes.
         try:
             import ctypes
 
+            win_dll = getattr(ctypes, "WinDLL", None)
+            if win_dll is None:
+                return False
+            kernel32 = win_dll("kernel32", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+            kernel32.GetExitCodeProcess.restype = ctypes.c_int
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.restype = ctypes.c_int
             process_query_limited_information = 0x1000
-            handle = ctypes.windll.kernel32.OpenProcess(  # type: ignore[attr-defined]
-                process_query_limited_information,
-                False,
-                pid,
-            )
-            if handle:
-                ctypes.windll.kernel32.CloseHandle(handle)  # type: ignore[attr-defined]
-                return True
-            return False
+            still_active = 259
+            error_access_denied = 5
+            handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+            if not handle:
+                get_last_error = getattr(ctypes, "get_last_error", None)
+                return bool(get_last_error and get_last_error() == error_access_denied)
+            try:
+                exit_code = ctypes.c_ulong(0)
+                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return False
+                return int(exit_code.value) == still_active
+            finally:
+                kernel32.CloseHandle(handle)
         except (AttributeError, OSError):
-            pass
-    # ``os.kill(pid, 0)`` is portable and lets the OS report process state.
+            return False
+    # ``os.kill(pid, 0)`` is portable on POSIX and lets the OS report process state.
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -573,6 +585,27 @@ def _process_is_alive(pid: int) -> bool:
     except OSError:
         return False
     return True
+
+
+def _claimed_is_still_stale(claimed_dir: Path, expected_raw: str | None) -> bool:
+    claimed_owner_file = claimed_dir / "owner.json"
+    try:
+        claimed_raw: str | None = claimed_owner_file.read_text(encoding="utf-8")
+    except OSError:
+        claimed_raw = None
+    if expected_raw is not None:
+        return claimed_raw == expected_raw
+    if claimed_raw is not None:
+        try:
+            claimed_owner = json.loads(claimed_raw)
+            if _process_is_alive(int(claimed_owner.get("pid", 0))):
+                return False
+        except (ValueError, TypeError):
+            pass
+    try:
+        return time.time() - claimed_dir.stat().st_mtime > 24 * 60 * 60
+    except OSError:
+        return False
 
 
 @contextmanager
@@ -590,6 +623,7 @@ def exclusive_process_lock(
     """
     lock_dir = Path(path)
     owner_file = lock_dir / "owner.json"
+    lock_token = uuid.uuid4().hex
     deadline = time.monotonic() + max(0.0, timeout)
     lock_dir.parent.mkdir(parents=True, exist_ok=True)
 
@@ -597,15 +631,19 @@ def exclusive_process_lock(
         try:
             lock_dir.mkdir()
             owner_file.write_text(
-                json.dumps({"pid": os.getpid(), "created_at": time.time()}),
+                json.dumps({"pid": os.getpid(), "created_at": time.time(), "token": lock_token}),
                 encoding="utf-8",
             )
             break
         except FileExistsError:
             stale = False
+            stale_owner_raw: str | None = None
             try:
-                owner = json.loads(owner_file.read_text(encoding="utf-8"))
+                raw_owner = owner_file.read_text(encoding="utf-8")
+                owner = json.loads(raw_owner)
                 stale = not _process_is_alive(int(owner.get("pid", 0)))
+                if stale:
+                    stale_owner_raw = raw_owner
             except (OSError, ValueError, TypeError):
                 try:
                     stale = time.time() - lock_dir.stat().st_mtime > 24 * 60 * 60
@@ -616,12 +654,20 @@ def exclusive_process_lock(
                 try:
                     os.replace(lock_dir, claimed)
                 except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for process lock: {lock_dir}") from None
                     continue
+                if _claimed_is_still_stale(claimed, stale_owner_raw):
+                    try:
+                        shutil.rmtree(claimed)
+                    except OSError:
+                        pass
+                    continue
+                # Another waiter already replaced the stale lock with a live one: put it back.
                 try:
-                    shutil.rmtree(claimed)
+                    os.replace(claimed, lock_dir)
                 except OSError:
                     pass
-                continue
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Timed out waiting for process lock: {lock_dir}") from None
             time.sleep(max(0.01, poll_interval))
@@ -631,7 +677,7 @@ def exclusive_process_lock(
     finally:
         try:
             owner = json.loads(owner_file.read_text(encoding="utf-8"))
-            if int(owner.get("pid", -1)) == os.getpid():
+            if int(owner.get("pid", -1)) == os.getpid() and owner.get("token") == lock_token:
                 shutil.rmtree(lock_dir)
         except (OSError, ValueError, TypeError):
             pass

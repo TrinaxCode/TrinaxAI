@@ -214,10 +214,19 @@ def test_service_manager_start_reload_and_stop_all_paths(monkeypatch, tmp_path: 
     assert sm.reload_network(base)[0].running is True
     monkeypatch.setattr(sm, "_try_privileged_wrapper", lambda *_args: None)
     monkeypatch.setattr(sm.platform, "system", lambda: "Plan9")
-    monkeypatch.setattr(sm, "stop_all", lambda: [sm.ProcessState("old", False)])
+    stopped_reload: list[str] = []
+    monkeypatch.setattr(
+        sm, "_backend", SimpleNamespace(stop=lambda name: stopped_reload.append(name) or sm.ProcessState(name, False))
+    )
     monkeypatch.setattr(sm, "start_all", lambda _base: [sm.ProcessState("new", True)])
     monkeypatch.setattr(sm.time, "sleep", lambda _seconds: None)
-    assert [item.name for item in sm.reload_network(base)] == ["old", "new"]
+    assert [item.name for item in sm.reload_network(base)] == [
+        sm.SUPERVISOR_SERVICE,
+        "rag_api",
+        sm.FRONTEND_SERVICE,
+        "new",
+    ]
+    assert "ollama" not in stopped_reload
 
     monkeypatch.setenv("TRINAXAI_STOP_ALL_DELAY", "bad")
     monkeypatch.setattr(sm, "_try_privileged_wrapper", lambda *_args: [sm.ProcessState("wrapper", False)])

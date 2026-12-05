@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from trinaxai.core import _process_is_alive
 from trinaxai.paths import PROJECT_ROOT_RESOLVED
 
 
@@ -284,7 +285,12 @@ class _LaunchctlBackend(_Backend):
         if plist.exists():
             r = subprocess.run([_LAUNCHCTL, "list", label], timeout=5, capture_output=True, text=True)
             if r.returncode == 0:
-                return ProcessState(name=name, running=True, detail=f"loaded {label}")
+                stdout = r.stdout or ""
+                pid_match = re.search(r'"PID"\s*=\s*(\d+)\s*;', stdout)
+                if pid_match:
+                    return ProcessState(name=name, running=True, pid=int(pid_match.group(1)), detail=f"loaded {label}")
+                if not stdout.strip():
+                    return ProcessState(name=name, running=True, detail=f"loaded {label}")
         return _pgrep_status(name)
 
 
@@ -777,6 +783,13 @@ def _rag_uses_https(base_dir: str, env: dict[str, str]) -> bool:
     return requested and _rag_https_files(base_dir) is not None
 
 
+def _frontend_uses_https(base_dir: str, env: dict[str, str]) -> bool:
+    if env.get("CI") == "true":
+        return False
+    cert_dir = Path(base_dir) / "chat-pwa" / "certs"
+    return (cert_dir / "trinaxai-local.pfx").is_file() or _rag_https_files(base_dir) is not None
+
+
 def _wait_for_http(url: str, timeout_seconds: float = 20.0) -> bool:
     parsed = urlsplit(url)
     try:
@@ -973,7 +986,7 @@ def _try_privileged_wrapper(base_dir: str, action: str) -> list[ProcessState] | 
         system_state = (
             "running"
             if action in {"start-ai", "start-all"}
-            else "stopped_by_user"
+            else "stopping"
             if action == "stop-all"
             else _system_state(base_dir)
         )
@@ -1028,9 +1041,7 @@ def _recovery_pid(base_dir: str) -> int | None:
         pid = int((Path(base_dir) / "storage" / "recovery.pid").read_text(encoding="ascii").strip())
         if pid <= 0:
             return None
-        try:
-            os.kill(pid, 0)
-        except OSError:
+        if not _process_is_alive(pid):
             (Path(base_dir) / "storage" / "recovery.pid").unlink(missing_ok=True)
             return None
         return pid
@@ -1056,14 +1067,15 @@ def _stop_recovery(base_dir: str) -> ProcessState:
 
 
 def _start_recovery(base_dir: str) -> ProcessState:
-    if _recovery_pid(base_dir):
-        return ProcessState("recovery", True, pid=_recovery_pid(base_dir), detail="already running")
+    existing_pid = _recovery_pid(base_dir)
+    if existing_pid:
+        return ProcessState("recovery", True, pid=existing_pid, detail="already running")
     os.makedirs(os.path.join(base_dir, "logs"), exist_ok=True)
     command = [sys.executable, os.path.join(base_dir, "recovery_server.py"), "--base-dir", base_dir]
     kwargs: dict[str, object] = {
         "cwd": base_dir,
+        "env": _service_env(base_dir),
         "stdin": subprocess.DEVNULL,
-        "stdout": open(os.path.join(base_dir, "logs", "recovery.log"), "a", encoding="utf-8"),
         "stderr": subprocess.STDOUT,
     }
     if sys.platform == "win32":
@@ -1073,7 +1085,8 @@ def _start_recovery(base_dir: str) -> ProcessState:
     else:
         kwargs["start_new_session"] = True
     try:
-        proc = subprocess.Popen(command, **kwargs)
+        with open(os.path.join(base_dir, "logs", "recovery.log"), "a", encoding="utf-8") as log_fh:
+            proc = subprocess.Popen(command, stdout=log_fh, **kwargs)
         return ProcessState("recovery", True, pid=proc.pid, detail="loopback recovery launch requested")
     except OSError as exc:
         return ProcessState("recovery", False, detail=f"recovery failed: {exc}")
@@ -1190,8 +1203,9 @@ def _start_named(base_dir: str, name: str) -> ProcessState:
             detail=f"{state.detail}; health not ready yet. See logs/rag_api.log ({url})",
         )
     if name == FRONTEND_SERVICE and state.running:
-        scheme = "https" if _rag_uses_https(base_dir, svc.get("env") or {}) else "http"
-        url = f"{scheme}://127.0.0.1:{(svc.get('env') or {}).get('TRINAXAI_PWA_PORT', '3334')}/"
+        env = svc.get("env") or {}
+        scheme = "https" if _frontend_uses_https(base_dir, env) else "http"
+        url = f"{scheme}://127.0.0.1:{env.get('TRINAXAI_PWA_PORT', '3334')}/"
         if _wait_for_http(url, timeout_seconds=20):
             return ProcessState(name=name, running=True, pid=state.pid, detail=f"{state.detail}; health ok ({url})")
         return ProcessState(name=name, running=False, pid=state.pid, detail=f"frontend not ready: {url}")
@@ -1205,13 +1219,13 @@ def _stop_named(name: str) -> ProcessState:
 def start_all(base_dir: str, lan_ip: str = "localhost") -> list[ProcessState]:
     """Start the full TrinaxAI stack in dependency order."""
     print("[lifecycle] startup requested")
+    _stop_recovery(base_dir)
     elevated = _try_privileged_wrapper(base_dir, "start-all")
     if elevated is not None:
         return elevated
     results: list[ProcessState] = []
     _write_service_state(base_dir, ai_enabled=True, system_state="starting")
     _set_ai_systemd_enabled(True)
-    _stop_recovery(base_dir)
     os.makedirs(os.path.join(base_dir, "logs"), exist_ok=True)
 
     for name in STARTUP_ORDER:
@@ -1244,9 +1258,12 @@ def reload_network(base_dir: str) -> list[ProcessState]:
         result = _run_systemctl(["restart", "ai-rag.service", "trinaxai-frontend.service"], timeout=90)
         if result.returncode == 0:
             return [ProcessState("reload-network", True, detail="RAG and PWA restarted")]
-        detail = (result.stderr or result.stdout or "systemctl restart failed").strip()
-        return [ProcessState("reload-network", False, detail=detail)]
-    stopped = stop_all()
+        if elevated is not None:
+            detail = (result.stderr or result.stdout or "systemctl restart failed").strip()
+            return [ProcessState("reload-network", False, detail=detail)]
+    stopped = [
+        _backend.stop(name) for name in FULL_SHUTDOWN_ORDER if name != "ollama" or _ollama_owned_for_stop_all(base_dir)
+    ]
     time.sleep(1)
     return [*stopped, *start_all(base_dir)]
 
@@ -1264,12 +1281,12 @@ def stop_ai(base_dir: str) -> list[ProcessState]:
 
 def start_ai(base_dir: str) -> list[ProcessState]:
     """Enable AI autostart and start Ollama + RAG, leaving the PWA online."""
+    _stop_recovery(base_dir)
     elevated = _try_privileged_wrapper(base_dir, "start-ai")
     if elevated is not None:
         return elevated
     _write_service_state(base_dir, ai_enabled=True, system_state="starting")
     _set_ai_systemd_enabled(True)
-    _stop_recovery(base_dir)
     os.makedirs(os.path.join(base_dir, "logs"), exist_ok=True)
     results: list[ProcessState] = []
     for name in AI_SERVICES:
@@ -1304,10 +1321,10 @@ def stop_all_for_base(base_dir: str, *, start_recovery: bool = True) -> list[Pro
     if not start_recovery:
         _stop_recovery(base_dir)
     elevated = _try_privileged_wrapper(base_dir, "stop-all")
-    _set_ai_systemd_enabled(False)
     os.makedirs(os.path.join(base_dir, "logs"), exist_ok=True)
     results = list(elevated or [])
     if elevated is None:
+        _set_ai_systemd_enabled(False)
         for name in FULL_SHUTDOWN_ORDER:
             if name == "ollama" and not _ollama_owned_for_stop_all(base_dir):
                 continue
