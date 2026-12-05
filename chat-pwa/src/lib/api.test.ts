@@ -229,15 +229,17 @@ describe('api helpers', () => {
     expect(plan.context).toBe('');
   });
 
-  it.each(['and its price?', '¿y cuánto cuesta?', 'latest season?', '¿cuánto cuesta?', 'what about Linux?', 'who is the CEO?', 'tell me more', '¿qué tal Linux?', '¿cuéntame más?', '¿quién es el director?'])('retains the topic for dependent follow-ups: %s', (current) => {
+  it.each(['and its price?', '¿y cuánto cuesta?', 'latest season?', '¿cuánto cuesta?', 'what about Linux?', 'who is the CEO?', 'tell me more', '¿qué tal Linux?', '¿cuéntame más?', '¿quién es el director?', 'how old is he now?', 'where does she work these days?', '¿dónde trabaja él ahora mismo?'])('retains the topic for dependent follow-ups: %s', (current) => {
     const plan = buildWebSearchQuery(current, [{ role: 'user', content: 'Fortnite' }]);
     expect(plan.searchQuery).toContain('Fortnite');
     expect(plan.context).toBe('User: Fortnite');
   });
 
   it.each([
-    [true, 1, false], [true, 2, true], [false, 1, true],
-  ] as const)('sets research thinking for web=%s depth=%s', async (webSearch, depth, think) => {
+    [null, true, 1, false], ['0', true, 1, false], ['1', true, 1, true], [null, true, 2, true], [null, false, 1, true],
+  ] as const)('sets research thinking for stored=%s web=%s depth=%s', async (stored, webSearch, depth, think) => {
+    if (stored === null) localStorage.removeItem('tc-thinking-mode');
+    else localStorage.setItem('tc-thinking-mode', stored);
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ answer: 'Verified' }), { status: 200 }));

@@ -9,8 +9,17 @@ import {
 } from './api_models';
 import { detectTurnLanguage } from './api_prompts';
 import { parseRagSseLine, readStreamLines } from './api_streams';
-import { thinkingModeEnabled } from './api_types';
+import { THINKING_MODE_KEY, thinkingModeEnabled } from './api_types';
 import type { ChatMessage, Source, StreamMeta } from './api_types';
+
+// The thinking setting defaults to on, so only a stored '1' means the user chose it.
+function thinkingModeChosen(): boolean {
+  try {
+    return localStorage.getItem(THINKING_MODE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 async function researchFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   try {
@@ -85,7 +94,10 @@ export async function runResearch(
       : modelSetting('tc-models-deep', DEFAULT_MODEL_SETTINGS['tc-models-deep']),
     keep_alive: keepAlive,
     aggressive_quant: aggressiveQuantizationEnabled(),
-    think: opts.webSearch && opts.depth === 1 ? false : opts.thinking ?? thinkingModeEnabled(),
+    // A quick web lookup reasons only on an explicit choice: reasoning can use up the synthesis budget.
+    think: opts.webSearch && opts.depth === 1
+      ? opts.thinking !== false && thinkingModeChosen()
+      : opts.thinking ?? thinkingModeEnabled(),
   };
   const timeoutSignal = AbortSignal.timeout(15 * 60_000);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
@@ -234,7 +246,9 @@ export function buildWebSearchQuery(
   const namesSubject = /\d/.test(current)
     || words.slice(1).some((word) => /^[A-ZÁÉÍÓÚÜÑ][a-záéíóúüñ]/.test(word));
   const contentWords = words.filter((word) => !stopWords.has(word.toLowerCase()));
-  const explicitReference = /\b(it|its|they|their|them|that|those|eso|esa|ese|estos|estas|su|sus)\b/i.test(current)
+  const explicitReference = /\b(it|its|they|their|them|that|those|he|she|him|her|his|hers|ella|ellos|ellas|eso|esa|ese|estos|estas|su|sus)\b/i.test(current)
+    // \b is ASCII-only in JavaScript, so the accented pronoun needs letter lookarounds.
+    || /(?<!\p{L})él(?!\p{L})/iu.test(current)
     || /^[¿¡]?\s*(?:and|y|(?:what|how)\s+about|tell\s+me\s+more|qu[eé]\s+tal|cu[eé]ntame\s+m[aá]s)\b/i.test(current);
   const dependsOnHistory = explicitReference || (!namesSubject && contentWords.length <= 2);
   const previousUserTurns = (dependsOnHistory ? history : [])
