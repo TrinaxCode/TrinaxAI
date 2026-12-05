@@ -522,3 +522,125 @@ def test_search_uses_instant_fallback_and_reports_total_failure(monkeypatch) -> 
     )
     with pytest.raises(web.WebSearchError, match="All configured"):
         web.search_web("another unique failed query")
+
+
+@pytest.mark.parametrize(
+    ("query", "result"),
+    [
+        (
+            "What about Python?",
+            {
+                "title": "Welcome to Python.org",
+                "url": "https://www.python.org/",
+                "snippet": "The official home of the Python Programming Language.",
+            },
+        ),
+        (
+            "¿Cuál es la última versión estable de Python?",
+            {
+                "title": "Última versión estable de Python 3.13",
+                "url": "https://example.org/python-313",
+                "snippet": "Resumen oficial de la versión estable más reciente.",
+            },
+        ),
+        (
+            "¿Cuál es la última versión estable de Python?",
+            {
+                "title": "Download Python | Python.org",
+                "url": "https://www.python.org/downloads/",
+                "snippet": "Download the latest version of Python 3.13.",
+            },
+        ),
+        (
+            "¿Qué es Rust?",
+            {
+                "title": "Rust Programming Language",
+                "url": "https://www.rust-lang.org/",
+                "snippet": "A language empowering everyone to build reliable software.",
+            },
+        ),
+        (
+            "Qu'est-ce que FastAPI ?",
+            {
+                "title": "FastAPI",
+                "url": "https://fastapi.tiangolo.com/",
+                "snippet": "FastAPI framework, high performance, easy to learn.",
+            },
+        ),
+        (
+            "Was ist FastAPI?",
+            {
+                "title": "FastAPI",
+                "url": "https://fastapi.tiangolo.com/",
+                "snippet": "FastAPI framework, high performance, easy to learn.",
+            },
+        ),
+        (
+            "¿Cómo funciona Docker?",
+            {
+                "title": "Docker Overview",
+                "url": "https://docs.docker.com/get-started/overview/",
+                "snippet": "Docker is an open platform for developing and running applications.",
+            },
+        ),
+        (
+            "Python の最新バージョンは何ですか",
+            {
+                "title": "Python 3.13 最新バージョン",
+                "url": "https://www.python.org/downloads/",
+                "snippet": "Python 3.13 の最新バージョンをダウンロード。",
+            },
+        ),
+    ],
+)
+def test_bing_rss_accepts_followup_and_non_english_queries_with_question_words(
+    monkeypatch,
+    query: str,
+    result: dict[str, str],
+) -> None:
+    web._SEARCH_CACHE.clear()
+    monkeypatch.setattr(config, "WEB_SEARCH_CACHE_SECONDS", 0)
+    monkeypatch.setattr(web, "_search_bing_rss", lambda _query, _limit: [result])
+
+    results, provider = web.search_web(query, provider="bing-rss")
+
+    assert provider == "bing-rss"
+    assert [row["url"] for row in results] == [result["url"]]
+
+
+def test_bing_rss_rejects_unrelated_results_for_non_english_queries(monkeypatch) -> None:
+    web._SEARCH_CACHE.clear()
+    monkeypatch.setattr(config, "WEB_SEARCH_CACHE_SECONDS", 0)
+    monkeypatch.setattr(
+        web,
+        "_search_bing_rss",
+        lambda _query, _limit: [
+            {
+                "title": "WhatsApp Web",
+                "url": "https://web.whatsapp.com/",
+                "snippet": "Envía mensajes desde tu navegador.",
+            }
+        ],
+    )
+
+    with pytest.raises(web.WebSearchError, match="bing-rss: no results"):
+        web.search_web("¿Cuál es la última versión estable de Python?", provider="bing-rss")
+
+
+@pytest.mark.parametrize("provider_name", ["brave", "searxng", "duckduckgo"])
+def test_non_bing_providers_keep_existing_fallback_ranking_behavior(monkeypatch, provider_name: str) -> None:
+    web._SEARCH_CACHE.clear()
+    monkeypatch.setattr(config, "WEB_SEARCH_CACHE_SECONDS", 0)
+    synonym_result = [
+        {
+            "title": "Synonym guide",
+            "url": "https://example.com/synonym",
+            "snippet": "Helpful overview without exact query tokens.",
+        }
+    ]
+    monkeypatch.setattr(web, f"_search_{provider_name}", lambda _query, _limit: synonym_result)
+
+    results, provider = web.search_web("latest stable Python release", provider=provider_name)
+
+    assert provider == provider_name
+    assert [row["url"] for row in results] == ["https://example.com/synonym"]

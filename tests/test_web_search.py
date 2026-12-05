@@ -733,3 +733,157 @@ def test_research_exposes_full_page_provenance(monkeypatch) -> None:
     assert source["author"] == "Ada Example"
     assert source["published_at"] == "2026-07-12"
     assert source["fetch_error"] == ""
+
+
+def test_bing_rss_rejects_unrelated_whatsapp_and_incidental_matches(monkeypatch) -> None:
+    web._SEARCH_CACHE.clear()
+    monkeypatch.setattr(web.config, "WEB_SEARCH_PROVIDER", "auto")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_BRAVE_API_KEY", "")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_SEARXNG_URL", "")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_CACHE_SECONDS", 0)
+    monkeypatch.setattr(
+        web,
+        "_search_duckduckgo",
+        lambda *_args: (_ for _ in ()).throw(web.WebSearchError("DuckDuckGo temporarily blocked")),
+    )
+    monkeypatch.setattr(web, "_search_duckduckgo_instant", lambda *_args: [])
+
+    whatsapp_rss = """<?xml version="1.0"?><rss><channel>
+      <item><title>WhatsApp Web</title><link>https://web.whatsapp.com/</link><description>Log in to WhatsApp Web from your browser. Give this URL to connect.</description></item>
+      <item><title>Share on WhatsApp</title><link>https://wa.me/</link><description>What is WhatsApp Messenger? Messaging app.</description></item>
+    </channel></rss>"""
+    monkeypatch.setattr(web.httpx, "get", lambda *args, **kwargs: _Response(text=whatsapp_rss))
+
+    with pytest.raises(web.WebSearchError, match="bing-rss: no results"):
+        web.search_web("What is the latest stable Python release? Give the source URL.")
+
+    lyrics_rss = """<?xml version="1.0"?><rss><channel>
+      <item><title>Cancionero Uruguayo</title><link>https://example.uy/canciones.pdf</link><description>Letras de canciones tradicionales de Uruguay.</description></item>
+      <item><title>Candombe Album Release</title><link>https://example.uy/candombe.pdf</link><description>Traditional folk song lyrics in PDF format.</description></item>
+    </channel></rss>"""
+    monkeypatch.setattr(web.httpx, "get", lambda *args, **kwargs: _Response(text=lyrics_rss))
+
+    with pytest.raises(web.WebSearchError, match="bing-rss: no results"):
+        web.search_web("latest stable Python release")
+
+
+def test_bing_rss_keeps_relevant_results_and_filters_unrelated_ones(monkeypatch) -> None:
+    web._SEARCH_CACHE.clear()
+    monkeypatch.setattr(web.config, "WEB_SEARCH_PROVIDER", "auto")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_BRAVE_API_KEY", "")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_SEARXNG_URL", "")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_CACHE_SECONDS", 0)
+    monkeypatch.setattr(
+        web,
+        "_search_duckduckgo",
+        lambda *_args: (_ for _ in ()).throw(web.WebSearchError("DuckDuckGo temporarily blocked")),
+    )
+    monkeypatch.setattr(web, "_search_duckduckgo_instant", lambda *_args: [])
+
+    mixed_rss = """<?xml version="1.0"?><rss><channel>
+      <item><title>WhatsApp Web</title><link>https://web.whatsapp.com/</link><description>Send messages on the web via this URL.</description></item>
+      <item><title>Download Python | Python.org</title><link>https://www.python.org/downloads/</link><description>Download the latest stable release of Python 3.13.</description></item>
+      <item><title>Python Release Python 3.13.2</title><link>https://www.python.org/downloads/release/python-3132/</link><description>Official Python 3.13.2 maintenance release notes.</description></item>
+    </channel></rss>"""
+    monkeypatch.setattr(web.httpx, "get", lambda *args, **kwargs: _Response(text=mixed_rss))
+
+    results, provider = web.search_web("What is the latest stable Python release? Give the source URL.")
+
+    assert provider == "bing-rss"
+    assert [row["url"] for row in results] == [
+        "https://www.python.org/downloads/",
+        "https://www.python.org/downloads/release/python-3132/",
+    ]
+    assert all(row["authority"] == "primary" for row in results)
+
+
+def test_research_reports_failure_instead_of_unrelated_bing_rss_sources(monkeypatch) -> None:
+    web._SEARCH_CACHE.clear()
+    monkeypatch.setattr(web.config, "WEB_SEARCH_PROVIDER", "auto")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_BRAVE_API_KEY", "")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_SEARXNG_URL", "")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_CACHE_SECONDS", 0)
+    monkeypatch.setattr(
+        web,
+        "_search_duckduckgo",
+        lambda *_args: (_ for _ in ()).throw(web.WebSearchError("DuckDuckGo temporarily blocked")),
+    )
+    monkeypatch.setattr(web, "_search_duckduckgo_instant", lambda *_args: [])
+
+    unrelated_rss = """<?xml version="1.0"?><rss><channel>
+      <item><title>WhatsApp Web</title><link>https://web.whatsapp.com/</link><description>WhatsApp Web messaging.</description></item>
+      <item><title>Share on WhatsApp</title><link>https://wa.me/</link><description>WhatsApp Messenger.</description></item>
+    </channel></rss>"""
+    monkeypatch.setattr(web.httpx, "get", lambda *args, **kwargs: _Response(text=unrelated_rss))
+
+    class _LLM:
+        def complete(self, _prompt: str):
+            return type("Completion", (), {"text": "I cannot verify the latest release without web search."})()
+
+    monkeypatch.setattr(research.state, "fusion_retriever", None)
+    monkeypatch.setattr(research, "get_llm", lambda *_args, **_kwargs: _LLM())
+
+    result = research._research_sync(
+        ResearchRequest(
+            query="What is the latest stable Python release? Give the source URL.",
+            web_search=True,
+            include_local=False,
+            depth=1,
+        )
+    )
+
+    assert result["degraded"] is True
+    assert result["error_code"] == "web_search_unavailable"
+    assert result["sources"] == []
+    assert "whatsapp" not in result["answer"].lower()
+    assert "wa.me" not in result["answer"].lower()
+
+
+def test_bing_rss_ignores_client_date_source_and_recency_framing_words(monkeypatch) -> None:
+    web._SEARCH_CACHE.clear()
+    monkeypatch.setattr(web.config, "WEB_SEARCH_PROVIDER", "auto")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_BRAVE_API_KEY", "")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_SEARXNG_URL", "")
+    monkeypatch.setattr(web.config, "WEB_SEARCH_CACHE_SECONDS", 0)
+    monkeypatch.setattr(
+        web,
+        "_search_duckduckgo",
+        lambda *_args: (_ for _ in ()).throw(web.WebSearchError("DuckDuckGo temporarily blocked")),
+    )
+    monkeypatch.setattr(web, "_search_duckduckgo_instant", lambda *_args: [])
+
+    framed_query = "latest stable Python release 2026-12-05 official source"
+    junk_only_rss = """<?xml version="1.0"?><rss><channel>
+      <item><title>WhatsApp Web</title><link>https://web.whatsapp.com/</link><description>Official site. Download the latest version, 2026.</description></item>
+      <item><title>Canciones uruguayas</title><link>https://x.uy/letras.pdf</link><description>Letras 2026, fuente oficial / official source</description></item>
+    </channel></rss>"""
+    monkeypatch.setattr(web.httpx, "get", lambda *args, **kwargs: _Response(text=junk_only_rss))
+
+    with pytest.raises(web.WebSearchError, match="bing-rss: no results"):
+        web.search_web(framed_query)
+
+    mixed_rss = """<?xml version="1.0"?><rss><channel>
+      <item><title>WhatsApp Web</title><link>https://web.whatsapp.com/</link><description>Official site. Download the latest version, 2026.</description></item>
+      <item><title>Canciones uruguayas</title><link>https://x.uy/letras.pdf</link><description>Letras 2026, fuente oficial / official source</description></item>
+      <item><title>Download Python | Python.org</title><link>https://www.python.org/downloads/</link><description>The latest stable release of Python.</description></item>
+    </channel></rss>"""
+    monkeypatch.setattr(web.httpx, "get", lambda *args, **kwargs: _Response(text=mixed_rss))
+
+    results, provider = web.search_web(framed_query)
+    assert provider == "bing-rss"
+    assert [row["url"] for row in results] == ["https://www.python.org/downloads/"]
+
+    # A query with a recency word and year still returns relevant product pages.
+    iphone_rss = """<?xml version="1.0"?><rss><channel>
+      <item><title>WhatsApp Web</title><link>https://web.whatsapp.com/</link><description>Official site. Download the latest version, 2026.</description></item>
+      <item><title>iPhone - Apple</title><link>https://www.apple.com/iphone/</link><description>Explore the latest iPhone models.</description></item>
+    </channel></rss>"""
+    monkeypatch.setattr(web.httpx, "get", lambda *args, **kwargs: _Response(text=iphone_rss))
+
+    iphone_results, iphone_provider = web.search_web("latest iPhone 2026")
+    assert iphone_provider == "bing-rss"
+    assert [row["url"] for row in iphone_results] == ["https://www.apple.com/iphone/"]
+
+    # A query composed solely of framing words falls back to no results.
+    with pytest.raises(web.WebSearchError, match="bing-rss: no results"):
+        web.search_web("latest official source 2026-12-05")

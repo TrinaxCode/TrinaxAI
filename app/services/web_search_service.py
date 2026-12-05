@@ -17,6 +17,7 @@ import socket
 import ssl
 import threading
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
 from typing import Any
@@ -89,6 +90,76 @@ _SEARCH_STOPWORDS = frozenset(
         "with",
         "y",
     }
+)
+# Framing, recency, and question words excluded exclusively when validating
+# bing-rss fallback results so appended client hints ("2026-12-05 official
+# source" / "fuente oficial") and question phrasing never act as topic overlap.
+_BING_RSS_ISO_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_BING_RSS_NON_TOPIC_WORDS = _SEARCH_STOPWORDS | frozenset(
+    {
+        # Source hints and generic recency framing (English & Spanish, accent-folded)
+        "actual",
+        "actualmente",
+        "ahora",
+        "current",
+        "fuente",
+        "hoy",
+        "latest",
+        "now",
+        "oficial",
+        "official",
+        "recent",
+        "reciente",
+        "source",
+        "today",
+        "ultima",
+        "ultimo",
+        "url",
+        "urls",
+        # Question and follow-up phrasing (English, Spanish, French, German)
+        "about",
+        "ce",
+        "como",
+        "cual",
+        "cuando",
+        "do",
+        "does",
+        "donde",
+        "el",
+        "es",
+        "est",
+        "esta",
+        "funciona",
+        "give",
+        "in",
+        "ist",
+        "it",
+        "its",
+        "qu",
+        "quel",
+        "quelle",
+        "qui",
+        "quien",
+        "son",
+        "tell",
+        "that",
+        "this",
+        "was",
+        "wer",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "wie",
+        "wo",
+        "work",
+    }
+)
+_BING_RSS_TOKEN_RE = re.compile(
+    r"[a-z0-9]+|[\u4e00-\u9fff]+|[\u30a0-\u30ff]+|[^\W\d_a-z\u4e00-\u9fff\u30a0-\u30ff\u3040-\u309f]+",
+    flags=re.UNICODE,
 )
 _PAGE_HEADERS = {
     "Accept": "text/html,application/xhtml+xml,text/plain;q=0.8",
@@ -185,6 +256,66 @@ def _result_relevance(result: dict[str, str], query_terms: set[str]) -> int:
         return 0
     haystack = " ".join((result.get("title", ""), result.get("snippet", ""), result.get("url", "")))
     return len(query_terms & _search_terms(haystack))
+
+
+def _fold_latin_accents(value: str) -> str:
+    """Fold diacritics on Latin letters while preserving non-Latin scripts."""
+    chars: list[str] = []
+    for char in unicodedata.normalize("NFC", value or ""):
+        if char.isascii():
+            chars.append(char)
+            continue
+        decomposed = unicodedata.normalize("NFD", char)
+        if decomposed and decomposed[0].isascii() and decomposed[0].isalpha():
+            chars.append(decomposed[0])
+        elif unicodedata.category(char) != "Mn":
+            chars.append(char)
+    return "".join(chars)
+
+
+def _normalize_bing_rss_token(token: str) -> str:
+    if token.isascii() and token.isalpha():
+        if len(token) >= 6 and token.endswith("es") and token[-3] in {"n", "r", "l", "d"}:
+            return token[:-2]
+        if len(token) >= 5 and token.endswith("s") and not token.endswith(("ss", "us", "is")):
+            return token[:-1]
+    return token
+
+
+def _bing_rss_terms(value: str) -> set[str]:
+    cleaned = _BING_RSS_ISO_DATE_RE.sub(" ", value or "")
+    folded = _fold_latin_accents(cleaned).casefold()
+    terms: set[str] = set()
+    for raw in _BING_RSS_TOKEN_RE.findall(folded):
+        if raw.isdigit() and (len(raw) == 1 or (len(raw) == 4 and raw.startswith(("19", "20")))):
+            continue
+        if len(raw) > 2 and all("\u4e00" <= char <= "\u9fff" for char in raw):
+            for idx in range(len(raw) - 1):
+                terms.add(raw[idx : idx + 2])
+            continue
+        if raw in _BING_RSS_NON_TOPIC_WORDS:
+            continue
+        token = _normalize_bing_rss_token(raw)
+        if token not in _BING_RSS_NON_TOPIC_WORDS:
+            terms.add(token)
+    return terms
+
+
+def _bing_rss_result_terms(result: dict[str, str]) -> set[str]:
+    parsed = urlparse(result.get("url", ""))
+    host = (parsed.hostname or "").removeprefix("www.")
+    path = unquote(parsed.path or "")
+    haystack = " ".join((result.get("title", ""), result.get("snippet", ""), host, path))
+    return _bing_rss_terms(haystack)
+
+
+def _filter_bing_rss_results(results: list[dict[str, str]], query: str) -> list[dict[str, str]]:
+    """Keep only Bing RSS fallback results with topical overlap beyond one incidental word."""
+    query_terms = _bing_rss_terms(query)
+    if not query_terms:
+        return []
+    required = min(2, len(query_terms))
+    return [result for result in results if len(query_terms & _bing_rss_result_terms(result)) >= required]
 
 
 def _rank_results(results: list[dict[str, str]], query: str) -> list[dict[str, str]]:
@@ -938,6 +1069,8 @@ def search_web(
                 continue
             seen.add(key)
             results.append(result)
+        if results and provider == "bing-rss":
+            results = _filter_bing_rss_results(results, clean_query)
         if results:
             results = _rank_results(results, clean_query)
             if config.WEB_SEARCH_CACHE_SECONDS > 0:
