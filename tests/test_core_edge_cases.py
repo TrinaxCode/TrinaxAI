@@ -168,6 +168,6 @@ def test_core_profile_save_and_lock_cleanup_errors(monkeypatch, tmp_path: Path):
 
 
 def test_core_process_probe_returns_true_when_signal_succeeds(monkeypatch):
-    monkeypatch.setattr(core.os, "name", "posix")
+    monkeypatch.setattr(core.sys, "platform", "linux")
     monkeypatch.setattr(core.os, "kill", lambda *_args: None)
     assert core._process_is_alive(123) is True
