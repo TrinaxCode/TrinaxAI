@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
 
 from trinaxai_cli.commands import pair
 
@@ -109,3 +112,17 @@ def test_pair_start_warns_when_granting_elevated_scopes() -> None:
         None,
     )
     assert any("Elevated permissions granted: modify" in message for message in ui.messages)
+
+
+@pytest.mark.parametrize("action", ["set", "revoke"])
+@pytest.mark.parametrize("device_id", ["", "   "])
+def test_pair_rejects_a_blank_device_id_without_calling_the_api(action, device_id) -> None:
+    ui = _UI()
+    client = MagicMock()
+
+    result = pair.run(SimpleNamespace(pair_command=action, device_id=device_id, scopes="chat"), client, ui, None)
+
+    assert result == 2
+    client.set_paired_device_scopes.assert_not_called()
+    client.revoke_paired_device.assert_not_called()
+    assert any("device id" in message.lower() for message in ui.messages)
