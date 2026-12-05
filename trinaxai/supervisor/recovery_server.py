@@ -126,9 +126,12 @@ class RecoveryHandler(http.server.BaseHTTPRequestHandler):
         return secrets.compare_digest(self.headers.get("X-Recovery-Token", ""), self.server.recovery_token)
 
     def do_GET(self) -> None:  # noqa: N802
-        if self.path == "/api/recovery/health":
+        path = urlsplit(self.path).path
+        if path == "/api/recovery/health":
             self._send(200, b'{"ok":true,"state":"stopped"}', "application/json")
-        elif self.path == "/" or self.path.startswith("/"):
+        elif path == "/api" or path.startswith("/api/") or not path.startswith("/"):
+            self._send(404, b'{"ok":false}', "application/json")
+        else:
             scheme = "https" if self.server.tls_enabled else "http"
             self._send(
                 200,
@@ -138,8 +141,6 @@ class RecoveryHandler(http.server.BaseHTTPRequestHandler):
                     lang=self.headers.get("Accept-Language", ""),
                 ),
             )
-        else:
-            self._send(404, b'{"ok":false}', "application/json")
 
     def do_HEAD(self) -> None:  # noqa: N802
         self.do_GET()
@@ -152,7 +153,8 @@ class RecoveryHandler(http.server.BaseHTTPRequestHandler):
             self._send(403, b'{"ok":false,"error":"forbidden"}', "application/json")
             return
         self._send(202, b'{"ok":true,"state":"starting"}', "application/json")
-        threading.Thread(target=self.server.start_normal, daemon=True).start()
+        # Non-daemon so Python waits for Popen(service_manager.py start-all) after servers shut down.
+        threading.Thread(target=self.server.start_normal, daemon=False).start()
 
     def do_OPTIONS(self) -> None:  # noqa: N802
         self._send(405, b'{"ok":false,"error":"method_not_allowed"}', "application/json")
@@ -211,9 +213,31 @@ class IPv6RecoveryServer(RecoveryServer):
     address_family = socket.AF_INET6
 
 
+def _pwa_port(root: Path) -> int:
+    raw = os.getenv("TRINAXAI_PWA_PORT")
+    if not raw:
+        try:
+            for raw_line in (root / ".env").read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                if key.strip() == "TRINAXAI_PWA_PORT":
+                    raw = value.strip().strip('"').strip("'")
+        except OSError:
+            pass
+    try:
+        port = int(raw or "3334")
+        if 1 <= port <= 65535:
+            return port
+    except ValueError:
+        pass
+    return 3334
+
+
 def run(base_dir: str) -> int:
     root = Path(base_dir).resolve()
-    port = int(os.getenv("TRINAXAI_PWA_PORT", "3334"))
+    port = _pwa_port(root)
     servers = [RecoveryServer(("127.0.0.1", port), RecoveryHandler, root)]
     try:
         servers.append(IPv6RecoveryServer(("::1", port), RecoveryHandler, root))
@@ -256,9 +280,12 @@ def run(base_dir: str) -> int:
             (root / "storage" / "recovery.pid").unlink()
         except FileNotFoundError:
             pass
-        for server in servers:
-            server.stop_complete.set()
-            server.server_close()
+        try:
+            for server in servers:
+                server.server_close()
+        finally:
+            for server in servers:
+                server.stop_complete.set()
     return 0
 
 

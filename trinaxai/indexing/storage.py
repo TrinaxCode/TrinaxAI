@@ -28,6 +28,7 @@ import sqlite3
 import struct
 import tempfile
 import uuid
+from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -124,7 +125,7 @@ class SQLiteVectorStore(BasePydanticVectorStore):
     @staticmethod
     def _validate_snapshot(path: Path) -> None:
         try:
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection, connection:
                 connection.execute(
                     "SELECT node_id, ref_doc_id, dimensions, embedding, metadata FROM embeddings LIMIT 0"
                 )
@@ -137,7 +138,7 @@ class SQLiteVectorStore(BasePydanticVectorStore):
             return {}
         entries: dict[str, tuple[list[float], str, dict[str, Any]]] = {}
         try:
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection, connection:
                 rows = connection.execute("SELECT node_id, ref_doc_id, dimensions, embedding, metadata FROM embeddings")
                 for node_id, ref_doc_id, dimensions, blob, metadata_json in rows:
                     metadata = json.loads(metadata_json)
@@ -175,48 +176,42 @@ class SQLiteVectorStore(BasePydanticVectorStore):
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-        connection: sqlite3.Connection | None = None
         try:
-            connection = sqlite3.connect(temporary)
-            if self._entries is None:
-                with sqlite3.connect(self.db_path) as source:
-                    source.backup(connection)
-            else:
-                connection.execute(f"PRAGMA user_version = {SQLITE_VECTOR_STORE_SCHEMA}")
-                connection.execute(
-                    """
-                    CREATE TABLE embeddings (
-                        node_id TEXT PRIMARY KEY,
-                        ref_doc_id TEXT NOT NULL,
-                        dimensions INTEGER NOT NULL,
-                        embedding BLOB NOT NULL,
-                        metadata TEXT NOT NULL
-                    )
-                    """
-                )
-                connection.executemany(
-                    "INSERT INTO embeddings(node_id, ref_doc_id, dimensions, embedding, metadata) VALUES (?, ?, ?, ?, ?)",
-                    (
-                        (
-                            node_id,
-                            ref_doc_id,
-                            dimensions,
-                            blob,
-                            json.dumps(metadata, ensure_ascii=False, sort_keys=True, default=str),
+            with closing(sqlite3.connect(temporary)) as connection, connection:
+                if self._entries is None:
+                    with closing(sqlite3.connect(self.db_path)) as source, source:
+                        source.backup(connection)
+                else:
+                    connection.execute(f"PRAGMA user_version = {SQLITE_VECTOR_STORE_SCHEMA}")
+                    connection.execute(
+                        """
+                        CREATE TABLE embeddings (
+                            node_id TEXT PRIMARY KEY,
+                            ref_doc_id TEXT NOT NULL,
+                            dimensions INTEGER NOT NULL,
+                            embedding BLOB NOT NULL,
+                            metadata TEXT NOT NULL
                         )
-                        for node_id, (embedding, ref_doc_id, metadata) in self._entries.items()
-                        for blob, dimensions in (self._pack_embedding(embedding),)
-                    ),
-                )
-            connection.commit()
-            connection.close()
-            connection = None
+                        """
+                    )
+                    connection.executemany(
+                        "INSERT INTO embeddings(node_id, ref_doc_id, dimensions, embedding, metadata) VALUES (?, ?, ?, ?, ?)",
+                        (
+                            (
+                                node_id,
+                                ref_doc_id,
+                                dimensions,
+                                blob,
+                                json.dumps(metadata, ensure_ascii=False, sort_keys=True, default=str),
+                            )
+                            for node_id, (embedding, ref_doc_id, metadata) in self._entries.items()
+                            for blob, dimensions in (self._pack_embedding(embedding),)
+                        ),
+                    )
             _fsync_file(temporary)
             os.replace(temporary, path)
             _fsync_directory(path.parent)
         finally:
-            if connection is not None:
-                connection.close()
             try:
                 temporary.unlink()
             except FileNotFoundError:
@@ -313,44 +308,41 @@ class SQLiteVectorStore(BasePydanticVectorStore):
             return
 
         joins: list[str] = []
-        owns_connection = connection is None
-        try:
-            if connection is None:
-                connection = sqlite3.connect(self.db_path)
-            if query.node_ids is not None:
-                connection.execute("CREATE TEMP TABLE IF NOT EXISTS query_node_ids (node_id TEXT PRIMARY KEY)")
-                connection.executemany(
-                    "INSERT OR IGNORE INTO query_node_ids VALUES (?)",
-                    ((node_id,) for node_id in query.node_ids),
+        with ExitStack() as stack:
+            try:
+                if connection is None:
+                    connection = stack.enter_context(closing(sqlite3.connect(self.db_path)))
+                if query.node_ids is not None:
+                    connection.execute("CREATE TEMP TABLE IF NOT EXISTS query_node_ids (node_id TEXT PRIMARY KEY)")
+                    connection.executemany(
+                        "INSERT OR IGNORE INTO query_node_ids VALUES (?)",
+                        ((node_id,) for node_id in query.node_ids),
+                    )
+                    joins.append("JOIN query_node_ids AS qn ON qn.node_id = e.node_id")
+                if query.doc_ids is not None:
+                    connection.execute("CREATE TEMP TABLE IF NOT EXISTS query_doc_ids (doc_id TEXT PRIMARY KEY)")
+                    connection.executemany(
+                        "INSERT OR IGNORE INTO query_doc_ids VALUES (?)",
+                        ((doc_id,) for doc_id in query.doc_ids),
+                    )
+                    joins.append("JOIN query_doc_ids AS qd ON qd.doc_id = e.ref_doc_id")
+                metadata_column = ", e.metadata" if has_metadata_filters else ""
+                cursor = connection.execute(
+                    f"SELECT e.node_id, e.dimensions, e.embedding{metadata_column} "
+                    f"FROM embeddings AS e {' '.join(joins)} WHERE e.dimensions = ? ORDER BY e.rowid",
+                    (len(query_embedding),),
                 )
-                joins.append("JOIN query_node_ids AS qn ON qn.node_id = e.node_id")
-            if query.doc_ids is not None:
-                connection.execute("CREATE TEMP TABLE IF NOT EXISTS query_doc_ids (doc_id TEXT PRIMARY KEY)")
-                connection.executemany(
-                    "INSERT OR IGNORE INTO query_doc_ids VALUES (?)",
-                    ((doc_id,) for doc_id in query.doc_ids),
-                )
-                joins.append("JOIN query_doc_ids AS qd ON qd.doc_id = e.ref_doc_id")
-            metadata_column = ", e.metadata" if has_metadata_filters else ""
-            cursor = connection.execute(
-                f"SELECT e.node_id, e.dimensions, e.embedding{metadata_column} "
-                f"FROM embeddings AS e {' '.join(joins)} WHERE e.dimensions = ? ORDER BY e.rowid",
-                (len(query_embedding),),
-            )
-            while rows := cursor.fetchmany(SQLITE_VECTOR_QUERY_BATCH_SIZE):
-                for row in rows:
-                    if has_metadata_filters:
-                        decoded = json.loads(row[3])
-                        metadata.clear()
-                        metadata.update(decoded if isinstance(decoded, dict) else {})
-                        if not filter_fn(str(row[0])):
-                            continue
-                    yield str(row[0]), self._unpack_embedding(bytes(row[2]), int(row[1]))
-        except (OSError, sqlite3.DatabaseError, TypeError, ValueError) as exc:
-            raise RuntimeError(f"Unable to query SQLite vector store: {self.db_path}") from exc
-        finally:
-            if owns_connection and connection is not None:
-                connection.close()
+                while rows := cursor.fetchmany(SQLITE_VECTOR_QUERY_BATCH_SIZE):
+                    for row in rows:
+                        if has_metadata_filters:
+                            decoded = json.loads(row[3])
+                            metadata.clear()
+                            metadata.update(decoded if isinstance(decoded, dict) else {})
+                            if not filter_fn(str(row[0])):
+                                continue
+                        yield str(row[0]), self._unpack_embedding(bytes(row[2]), int(row[1]))
+            except (OSError, sqlite3.DatabaseError, TypeError, ValueError) as exc:
+                raise RuntimeError(f"Unable to query SQLite vector store: {self.db_path}") from exc
 
     def query(self, query: VectorStoreQuery, **kwargs: Any) -> VectorStoreQueryResult:
         if query.query_embedding is None:
@@ -382,10 +374,10 @@ class SQLiteVectorStore(BasePydanticVectorStore):
             selected = set()
             relevance: dict[str, tuple[float, float]] = {}
             best: tuple[float, str, list[float], float] | None = None
-            candidate_connection: sqlite3.Connection | None = None
-            try:
-                if self._entries is None:
-                    candidate_connection = sqlite3.connect(self.db_path)
+            with ExitStack() as stack:
+                candidate_connection = (
+                    stack.enter_context(closing(sqlite3.connect(self.db_path))) if self._entries is None else None
+                )
                 for node_id, embedding in self._iter_candidates(query, candidate_connection):
                     similarity, embedding_norm = self._similarity_and_norm(query.query_embedding, embedding, query_norm)
                     relevance[node_id] = similarity, embedding_norm
@@ -414,9 +406,6 @@ class SQLiteVectorStore(BasePydanticVectorStore):
                         )
                         if best is None or score > best[0]:
                             best = score, node_id, embedding, embedding_norm
-            finally:
-                if candidate_connection is not None:
-                    candidate_connection.close()
             return VectorStoreQueryResult(similarities=selected_scores, ids=selected_ids)
         raise ValueError(f"Invalid query mode: {query.mode}")
 

@@ -437,7 +437,7 @@ def test_trust_refreshed_certificate_uses_the_macos_user_keychain(tmp_path: Path
         lambda command, **_kwargs: calls.append(list(command)) or SimpleNamespace(returncode=0, stdout="", stderr=""),
     )
     assert network.trust_refreshed_certificate(tmp_path, False) == []
-    assert calls[0][:4] == ["security", "add-trusted-cert", "-r", "trustRoot"]
+    assert calls[0][:4] == ["security", "add-trusted-cert", "-r", "trustAsRoot"]
     assert "-d" not in calls[0], "the admin domain needs sudo and fails without a terminal"
     assert calls[0][-1] == str(certificate)
 
@@ -449,7 +449,7 @@ def test_trust_refreshed_certificate_tells_the_user_when_macos_refuses(tmp_path:
         network.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=1, stdout="", stderr="denied")
     )
     notes = network.trust_refreshed_certificate(tmp_path, False)
-    assert notes and "security add-trusted-cert" in notes[0]
+    assert notes and "security add-trusted-cert -r trustAsRoot" in notes[0]
 
 
 def test_trust_refreshed_certificate_installs_the_mkcert_authority(tmp_path: Path, monkeypatch) -> None:
@@ -466,7 +466,8 @@ def test_trust_refreshed_certificate_installs_the_mkcert_authority(tmp_path: Pat
 
 
 def test_trust_refreshed_certificate_imports_into_the_windows_user_store(tmp_path: Path, monkeypatch) -> None:
-    _certificate(tmp_path)
+    root = tmp_path / "O'Reilly"
+    certificate = _certificate(root)
     calls: list[list[str]] = []
     monkeypatch.setattr(network.platform, "system", lambda: "Windows")
     monkeypatch.setattr(
@@ -474,8 +475,10 @@ def test_trust_refreshed_certificate_imports_into_the_windows_user_store(tmp_pat
         "run",
         lambda command, **_kwargs: calls.append(list(command)) or SimpleNamespace(returncode=0, stdout="", stderr=""),
     )
-    assert network.trust_refreshed_certificate(tmp_path, False) == []
+    assert network.trust_refreshed_certificate(root, False) == []
+    escaped = str(certificate).replace("'", "''")
     assert "Import-Certificate" in calls[0][-1] and "CurrentUser" in calls[0][-1]
+    assert f"'{escaped}'" in calls[0][-1]
 
 
 def test_trust_refreshed_certificate_points_linux_users_at_the_manual_step(tmp_path: Path, monkeypatch) -> None:
@@ -501,6 +504,7 @@ def test_trust_refreshed_certificate_installs_into_the_chromium_database_on_linu
     assert database.is_dir()
     # A fresh database is created, any stale entry removed, then the new certificate added.
     assert [c[3 if c[1] == "-d" else 0] for c in commands] == ["-N", "-D", "-A"]
+    assert commands[-1][commands[-1].index("-t") + 1] == "P,,"
     assert str(certificate) in commands[-1]
     assert notes and "Chrome/Chromium trust" in notes[0]
 
