@@ -221,6 +221,37 @@ describe('api helpers', () => {
     expect(plan.context).toContain('¿Qué es Fortnite?');
   });
 
+  it.each(['latest stable Python release', 'quien es TrinaxCode', 'how do I bake sourdough bread at home', '¿cómo preparo pan de masa madre en casa?', 'Python 3.14'])('searches self-contained questions without unrelated history: %s', (current) => {
+    const plan = buildWebSearchQuery(current, [
+      { role: 'user', content: 'What is 17 plus 25? Reply with the number only.' },
+    ]);
+    expect(plan.searchQuery).not.toMatch(/17|Reply/);
+    expect(plan.context).toBe('');
+  });
+
+  it.each(['and its price?', '¿y cuánto cuesta?', 'latest season?', '¿cuánto cuesta?', 'what about Linux?', 'who is the CEO?', 'tell me more', '¿qué tal Linux?', '¿cuéntame más?', '¿quién es el director?'])('retains the topic for dependent follow-ups: %s', (current) => {
+    const plan = buildWebSearchQuery(current, [{ role: 'user', content: 'Fortnite' }]);
+    expect(plan.searchQuery).toContain('Fortnite');
+    expect(plan.context).toBe('User: Fortnite');
+  });
+
+  it.each([
+    [true, 1, false], [true, 2, true], [false, 1, true],
+  ] as const)('sets research thinking for web=%s depth=%s', async (webSearch, depth, think) => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ answer: 'Verified' }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await runResearch('latest Python release', { webSearch, depth, thinking: true });
+      for (const [, init] of fetchMock.mock.calls) {
+        expect(JSON.parse(init.body).think).toBe(think);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps unaccented Spanish web queries in Spanish', () => {
     const plan = buildWebSearchQuery('quien es TrinaxCode', []);
     expect(plan.searchQuery).toContain('fuente oficial');

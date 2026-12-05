@@ -260,7 +260,7 @@ def test_default_collection_does_not_route_a_greeting_to_rag(monkeypatch) -> Non
 
     monkeypatch.setattr(chat, "Session", session)
 
-    def dispatch(_user, route, _messages, _client, _ui, _config, state, _session):
+    def dispatch(_user, route, _messages, _client, _ui, _config, state, _session, **_kwargs):
         routes.append(route)
         models.append(state.model)
 
