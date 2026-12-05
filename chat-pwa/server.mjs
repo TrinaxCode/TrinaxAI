@@ -19,6 +19,7 @@ import {
   isAuthorizedSystemProxyPeer,
   isLoopbackAddress,
   isPrivateLanAddress,
+  isTrustedBrowserOrigin,
   isTrustedHostHeader,
   normalizeAddress,
   needsInferenceLock,
@@ -138,32 +139,34 @@ function pairedDeviceGrants(token, scope) {
 }
 
 function proxySecret() {
-  if (proxySecretCache !== undefined) return proxySecretCache;
+  if (proxySecretCache) return proxySecretCache;
   const configured = (process.env.TRINAXAI_PROXY_SECRET || '').trim();
   if (configured) return (proxySecretCache = configured);
   const secretFile = configuredPath(
     'TRINAXAI_PROXY_SECRET_FILE',
     path.join(repoRoot, 'storage', '.proxy_secret'),
   );
+  let loaded = '';
   try {
-    proxySecretCache = readBounded(secretFile, 4096, 'utf8').trim();
+    loaded = readBounded(secretFile, 4096, 'utf8').trim();
   } catch (error) {
-    if (error?.code !== 'ENOENT') return (proxySecretCache = '');
+    if (error?.code !== 'ENOENT') return '';
     const generated = randomBytes(32).toString('hex');
     try {
       fs.mkdirSync(path.dirname(secretFile), { recursive: true });
       fs.writeFileSync(secretFile, generated, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-      proxySecretCache = generated;
+      loaded = generated;
     } catch (writeError) {
-      if (writeError?.code !== 'EEXIST') return (proxySecretCache = '');
+      if (writeError?.code !== 'EEXIST') return '';
       try {
-        proxySecretCache = readBounded(secretFile, 4096, 'utf8').trim();
+        loaded = readBounded(secretFile, 4096, 'utf8').trim();
       } catch {
-        proxySecretCache = '';
+        return '';
       }
     }
   }
-  return proxySecretCache || '';
+  if (loaded) proxySecretCache = loaded;
+  return loaded;
 }
 
 function sendJson(res, status, body) {
@@ -233,6 +236,15 @@ async function proxyRequest(req, res, url, prefix) {
   if (ollama) {
     if (!isAllowedOllamaProxyRequest(req.method || 'GET', browserPath)) {
       sendError(res, 404, 'proxy_operation_not_exposed');
+      return;
+    }
+    if (!isTrustedBrowserOrigin(
+      req.headers.origin,
+      req.headers['sec-fetch-site'],
+      req.headers.host,
+      Boolean(req.socket?.encrypted),
+    )) {
+      sendError(res, 403, 'proxy_origin_rejected');
       return;
     }
     const scope = requiredOllamaProxyScope(browserPath);
@@ -362,6 +374,7 @@ async function proxyRequest(req, res, url, prefix) {
   if (ollama) {
     delete headers['x-admin-token'];
     delete headers['x-trinaxai-device-token'];
+    delete headers.cookie;
     headers.origin = target.origin;
   } else {
     Object.assign(headers, signedIdentity(req, browserPath.slice(prefix.length) || '/'));
@@ -448,6 +461,8 @@ function localPython() {
 
 function systemAuthorized(req) {
   const peer = normalizeAddress(req.socket.remoteAddress || 'unknown');
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+  if (fetchSite === 'cross-site') return false;
   const origin = String(req.headers.origin || '');
   const trustedOrigin = !origin || (() => {
     try {

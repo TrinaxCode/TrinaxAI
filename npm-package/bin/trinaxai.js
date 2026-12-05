@@ -430,7 +430,6 @@ function runInstalled(args, root) {
     ? path.join(root, ".venv", "Scripts", "trinaxai.exe")
     : path.join(root, ".venv", "bin", "trinaxai");
   const result = spawnSync(command, args, {
-    cwd: root,
     env: { ...process.env, TRINAXAI_HOME: root },
     stdio: "inherit",
   });
@@ -602,7 +601,15 @@ async function setup(args, deps = {}) {
 
 async function main(args = process.argv.slice(2)) {
   const language = detectLanguage();
-  if (args[0] === "--help" || args[0] === "-h" || (args[0] === "setup" && ["--help", "-h"].includes(args[1]))) {
+  if (args[0] === "setup" && ["--help", "-h"].includes(args[1])) {
+    process.stdout.write(`TrinaxAI ${PACKAGE_VERSION}\n\n${message(language, "help")}`);
+    return 0;
+  }
+  if (args[0] === "--help" || args[0] === "-h") {
+    const installedRoot = findInstallation();
+    if (installedRoot) {
+      return runInstalled(args, installedRoot);
+    }
     process.stdout.write(`TrinaxAI ${PACKAGE_VERSION}\n\n${message(language, "help")}`);
     return 0;
   }

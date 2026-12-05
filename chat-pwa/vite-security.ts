@@ -85,7 +85,7 @@ export function requiredRagProxyScope(pathname: string, method = 'GET'): string 
   }
   if (pathname.startsWith('/api/rag/v1/memory')) return verb === 'GET' || (verb === 'POST' && pathname.endsWith('/context')) ? 'read_private' : 'modify';
   if (pathname === '/api/rag/app-state' || pathname.startsWith('/api/rag/v1/stats')) return verb === 'DELETE' ? 'system' : 'read_private';
-  if (pathname.startsWith('/api/rag/v1/settings/web-search')) return 'modify';
+  if (pathname.startsWith('/api/rag/v1/settings/web-search')) return verb === 'GET' ? 'read_private' : 'modify';
   if (pathname.startsWith('/api/rag/v1/settings')) return 'system';
   if (pathname.startsWith('/api/rag/v1/usage') || pathname.startsWith('/api/rag/v1/chat') || pathname.startsWith('/api/rag/v1/research') || pathname.startsWith('/api/rag/v1/voice') || pathname.startsWith('/api/rag/documents')) return 'chat';
   return 'system';
@@ -206,4 +206,39 @@ export function isTrustedHostHeader(hostHeader: string | undefined, allowedHosts
   if (net.isIP(hostname)) return true;
   if (!hostname.includes('.') || hostname.endsWith('.localhost') || hostname.endsWith('.local')) return true;
   return configured.has(hostname);
+}
+
+/**
+ * Enforce browser same-origin / Fetch Metadata CSRF checks on local proxy
+ * routes. Non-browser callers (no Origin and no cross-site Sec-Fetch-Site)
+ * remain allowed, while cross-site browser requests are rejected.
+ */
+export function isTrustedBrowserOrigin(
+  originHeader: string | string[] | undefined,
+  secFetchSiteHeader: string | string[] | undefined,
+  hostHeader: string | string[] | undefined,
+  encrypted: boolean,
+): boolean {
+  const fetchSites = Array.isArray(secFetchSiteHeader)
+    ? secFetchSiteHeader
+    : secFetchSiteHeader
+      ? [secFetchSiteHeader]
+      : [];
+  if (fetchSites.some((value) => value.trim().toLowerCase() === 'cross-site')) {
+    return false;
+  }
+  if (Array.isArray(originHeader)) return false;
+  const origin = String(originHeader || '').trim();
+  if (!origin) return true;
+  if (Array.isArray(hostHeader)) return false;
+  const host = String(hostHeader || '').trim();
+  if (!host) return false;
+  try {
+    const protocol = encrypted ? 'https:' : 'http:';
+    const expected = new URL(`${protocol}//${host}`);
+    const actual = new URL(origin);
+    return actual.origin === expected.origin;
+  } catch {
+    return false;
+  }
 }

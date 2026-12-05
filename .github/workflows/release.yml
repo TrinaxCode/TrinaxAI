@@ -80,12 +80,16 @@ jobs:
           source_update_version="$(sed -n 's/^RELEASE_VERSION = "\([^"]*\)"$/\1/p' scripts/source_update.py)"
           cli_version="$(sed -n 's/^VERSION = "\([^"]*\)"$/\1/p' trinaxai_cli/app.py)"
           npm_version="$(node -p 'require("./npm-package/package.json").version')"
+          install_sh_versions="$(grep -oE 'TRINAXAI_RELEASE_VERSION:-[0-9]+\.[0-9]+\.[0-9]+' install.sh | sed 's/^TRINAXAI_RELEASE_VERSION:-//' | sort -u)"
+          install_ps1_version="$(tr -d '\r' < install.ps1 | sed -n 's/^\$ReleaseVersion = .*else { "\([^"]*\)" }$/\1/p')"
           test "$expected" = "$python_version"
           test "$expected" = "$frontend_version"
           test "$expected" = "$lock_version"
           test "$expected" = "$cli_version"
           test "$expected" = "$source_update_version"
           test "$expected" = "$npm_version"
+          test "$expected" = "$install_sh_versions"
+          test "$expected" = "$install_ps1_version"
 
       - name: Build release assets
         shell: bash
@@ -221,13 +225,21 @@ jobs:
             fi
           done < SHA256SUMS
           shopt -s nullglob
-          # The public signing key is itself an .asc asset. Detached
-          # signatures therefore have the unambiguous .asc.asc suffix.
-          signatures=(*.asc.asc)
+          # Every detached signature ends in .asc; only the exported public
+          # signing key itself (TrinaxAI-release-signing-key.asc) is not a signature.
+          signatures=()
+          for candidate in *.asc; do
+            [[ "$candidate" == "TrinaxAI-release-signing-key.asc" ]] && continue
+            signatures+=("$candidate")
+          done
           if (( ${#signatures[@]} == 0 )); then
             echo "Draft release contains no detached signatures" >&2
             exit 1
           fi
+          [[ -f "SHA256SUMS.asc" ]] || {
+            echo "Draft release is missing SHA256SUMS.asc" >&2
+            exit 1
+          }
           for signature in "${signatures[@]}"; do
             asset="${signature%.asc}"
             [[ -f "$asset" ]] || {
@@ -339,13 +351,21 @@ jobs:
             }
           done < SHA256SUMS
           shopt -s nullglob
-          # The public signing key is itself an .asc asset. Detached
-          # signatures therefore have the unambiguous .asc.asc suffix.
-          signatures=(*.asc.asc)
+          # Every detached signature ends in .asc; only the exported public
+          # signing key itself (TrinaxAI-release-signing-key.asc) is not a signature.
+          signatures=()
+          for candidate in *.asc; do
+            [[ "$candidate" == "TrinaxAI-release-signing-key.asc" ]] && continue
+            signatures+=("$candidate")
+          done
           if (( ${#signatures[@]} == 0 )); then
             echo "Published release contains no detached signatures" >&2
             exit 1
           fi
+          [[ -f "SHA256SUMS.asc" ]] || {
+            echo "Published release is missing SHA256SUMS.asc" >&2
+            exit 1
+          }
           for signature in "${signatures[@]}"; do
             asset="${signature%.asc}"
             [[ -f "$asset" ]] || {

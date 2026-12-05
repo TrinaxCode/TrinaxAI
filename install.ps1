@@ -554,12 +554,12 @@ function Get-ConfiguredModels {
   }
   return $List
 }
-function Invoke-LocalWebRequest([string]$Uri, [string]$Method = "GET", [string]$Body = "") {
+function Invoke-LocalWebRequest([string]$Uri, [string]$Method = "GET", [string]$Body = "", [int]$TimeoutSec = 5) {
   $Params = @{
     Uri = $Uri
     Method = $Method
     UseBasicParsing = $true
-    TimeoutSec = 5
+    TimeoutSec = $TimeoutSec
     ErrorAction = "Stop"
   }
   if ($Body) {
@@ -602,9 +602,13 @@ function Assert-RuntimeReady {
   if (-not $RagBase) { throw (T "TrinaxAI backend is not ready on port $RagPort." "El backend de TrinaxAI no está listo en el puerto $RagPort.") }
   $PwaBase = Wait-LocalUrl $PwaPort
   if (-not $PwaBase) { throw (T "TrinaxAI PWA is not ready on port $PwaPort." "La PWA de TrinaxAI no está lista en el puerto $PwaPort.") }
+  if ($NoModels) {
+    Write-Ok (T "Backend and PWA are ready (smoke inference skipped because -NoModels was selected)" "El backend y la PWA están listos (se omitió la inferencia de prueba porque se eligió -NoModels)")
+    return
+  }
   $Body = @{ messages = @(@{ role = "user"; content = "Reply with the single word OK." }); stream = $false; mode = "model"; think = $false } | ConvertTo-Json -Compress
   try {
-    $Response = Invoke-LocalWebRequest "$RagBase/v1/chat/completions" "POST" $Body
+    $Response = Invoke-LocalWebRequest "$RagBase/v1/chat/completions" "POST" $Body 300
     $Payload = $Response.Content | ConvertFrom-Json
     $Content = $Payload.choices[0].message.content
     if ([string]::IsNullOrWhiteSpace([string]$Content)) { throw (T "empty response" "respuesta vacía") }

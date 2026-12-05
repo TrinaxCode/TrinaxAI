@@ -583,3 +583,115 @@ test('production gateway releases abandoned inference streams and keeps tags res
     fs.rmSync(lockRoot, { recursive: true, force: true });
   }
 });
+
+test('production gateway enforces CSRF checks and strips cookies on /api/ollama/*, and recovers from an empty proxy secret', async () => {
+  ensureFrontendFixture();
+  let lastOllamaHeaders = null;
+  let lastRagHeaders = null;
+  const ollamaBackend = http.createServer((req, res) => {
+    lastOllamaHeaders = req.headers;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{"models":[]}');
+  });
+  const ragBackend = http.createServer((req, res) => {
+    lastRagHeaders = req.headers;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{"ok":true}');
+  });
+  const ollamaPort = await listen(ollamaBackend);
+  const ragPort = await listen(ragBackend);
+  const gatewayPort = await unusedPort();
+  const secretRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'trinaxai-secret-race-'));
+  const secretPath = path.join(secretRoot, '.proxy_secret');
+  const deviceSecret = 'ef'.repeat(32);
+  const deviceId = '111111111111111111111111';
+  const deviceToken = `txd_${deviceId}_${'m'.repeat(43)}`;
+  const deviceHash = createHmac('sha256', Buffer.from(deviceSecret, 'hex'))
+    .update(`device-token\0${deviceToken}`)
+    .digest('hex');
+  const registryPath = path.join(secretRoot, 'device_pairing.json');
+  const deviceSecretPath = path.join(secretRoot, '.device_secret');
+  fs.writeFileSync(registryPath, JSON.stringify({
+    schema_version: 1,
+    pairing_codes: {},
+    devices: {
+      [deviceId]: { id: deviceId, token_hash: deviceHash, scopes: ['chat'], expires_at: null, revoked_at: null },
+    },
+  }));
+  fs.writeFileSync(deviceSecretPath, deviceSecret);
+  // Start with an empty secret file to simulate a startup race.
+  fs.writeFileSync(secretPath, '', { mode: 0o600 });
+  const env = {
+    ...process.env,
+    CI: 'true',
+    TRINAXAI_PWA_HOST: '127.0.0.1',
+    TRINAXAI_PWA_PORT: String(gatewayPort),
+    TRINAXAI_OLLAMA_TARGET: `http://127.0.0.1:${ollamaPort}`,
+    TRINAXAI_RAG_TARGET: `http://127.0.0.1:${ragPort}`,
+    TRINAXAI_PROXY_SECRET_FILE: secretPath,
+    TRINAXAI_DEVICE_REGISTRY: registryPath,
+    TRINAXAI_DEVICE_SECRET_FILE: deviceSecretPath,
+  };
+  delete env.TRINAXAI_PROXY_SECRET;
+  const gateway = spawn(process.execPath, ['server.mjs'], {
+    cwd: new URL('.', import.meta.url),
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('gateway startup timed out')), 5000);
+      gateway.once('exit', (code) => reject(new Error(`gateway exited with ${code}`)));
+      gateway.stdout.on('data', (chunk) => {
+        if (!String(chunk).includes('listening')) return;
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+
+    // Cross-site Origin and Sec-Fetch-Site: cross-site are rejected on /api/ollama/*.
+    const evilOrigin = await fetch(`http://127.0.0.1:${gatewayPort}/api/ollama/api/generate`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'Content-Type': 'text/plain' },
+      body: '{"model":"test"}',
+    });
+    assert.equal(evilOrigin.status, 403);
+    assert.deepEqual((await evilOrigin.json()).error, { code: 'proxy_origin_rejected' });
+    assert.equal(lastOllamaHeaders, null);
+
+    const crossSiteFetch = await fetch(`http://127.0.0.1:${gatewayPort}/api/ollama/api/tags`, {
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.equal(crossSiteFetch.status, 403);
+    assert.deepEqual((await crossSiteFetch.json()).error, { code: 'proxy_origin_rejected' });
+    assert.equal(lastOllamaHeaders, null);
+
+    // Same-origin requests with a valid device cookie succeed and never leak Cookie to Ollama.
+    const sameOrigin = await fetch(`http://127.0.0.1:${gatewayPort}/api/ollama/api/tags`, {
+      headers: {
+        Origin: `http://127.0.0.1:${gatewayPort}`,
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: `trinaxai-device-token=${deviceToken}; theme=dark`,
+      },
+    });
+    assert.equal(sameOrigin.status, 200);
+    assert.equal(lastOllamaHeaders.cookie, undefined);
+
+    // First RAG request sees empty secret (unsigned), then writing the secret
+    // heals subsequent requests without restarting the gateway.
+    const unsignedRag = await fetch(`http://127.0.0.1:${gatewayPort}/api/rag/health`);
+    assert.equal(unsignedRag.status, 200);
+    assert.equal(lastRagHeaders['x-trinaxai-proxy-signature'], undefined);
+
+    fs.writeFileSync(secretPath, 'healed-proxy-secret-value', { mode: 0o600 });
+    const signedRag = await fetch(`http://127.0.0.1:${gatewayPort}/api/rag/health`);
+    assert.equal(signedRag.status, 200);
+    assert.equal(lastRagHeaders['x-trinaxai-proxy'], 'v1');
+    assert.ok(lastRagHeaders['x-trinaxai-proxy-signature']);
+  } finally {
+    gateway.kill();
+    await new Promise((resolve) => ollamaBackend.close(resolve));
+    await new Promise((resolve) => ragBackend.close(resolve));
+    fs.rmSync(secretRoot, { recursive: true, force: true });
+  }
+});

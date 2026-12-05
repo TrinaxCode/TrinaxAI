@@ -13,6 +13,7 @@ import {
   isAuthorizedSystemProxyPeer,
   isLoopbackAddress,
   isPrivateLanAddress,
+  isTrustedBrowserOrigin,
   isTrustedHostHeader,
   needsInferenceLock,
   requiredOllamaProxyScope,
@@ -77,8 +78,9 @@ describe('Vite security boundary', () => {
     expect(requiredRagProxyScope('/api/rag/v1/memory', 'GET')).toBe('read_private');
     expect(requiredRagProxyScope('/api/rag/v1/memory', 'POST')).toBe('modify');
     expect(requiredRagProxyScope('/api/rag/app-state', 'DELETE')).toBe('system');
-    expect(requiredRagProxyScope('/api/rag/v1/settings/web-search', 'GET')).toBe('modify');
+    expect(requiredRagProxyScope('/api/rag/v1/settings/web-search', 'GET')).toBe('read_private');
     expect(requiredRagProxyScope('/api/rag/v1/settings/web-search', 'PUT')).toBe('modify');
+    expect(requiredRagProxyScope('/api/rag/v1/settings/web-search', 'POST')).toBe('modify');
     expect(requiredRagProxyScope('/api/rag/v1/settings', 'PUT')).toBe('system');
     expect(requiredRagProxyScope('/api/rag/v1/chat/completions')).toBe('chat');
   });
@@ -120,6 +122,22 @@ describe('Vite security boundary', () => {
     expect(isTrustedHostHeader('AI.home.arpa:3334', ' ai.home.arpa. , ')).toBe(true);
     expect(isTrustedHostHeader('evil.example', 'ai.home.arpa')).toBe(false);
     expect(isTrustedHostHeader('evil.example', '*')).toBe(true);
+  });
+
+  it('rejects cross-site browser origins and Fetch Metadata on proxy routes', () => {
+    // Non-browser clients without Origin/Sec-Fetch-Site are allowed.
+    expect(isTrustedBrowserOrigin(undefined, undefined, '127.0.0.1:3334', false)).toBe(true);
+    // Same-origin browser requests (loopback and LAN) are allowed.
+    expect(isTrustedBrowserOrigin('http://localhost:3334', 'same-origin', 'localhost:3334', false)).toBe(true);
+    expect(isTrustedBrowserOrigin('https://192.168.1.10:3334', 'same-origin', '192.168.1.10:3334', true)).toBe(true);
+    // Cross-site Origin, cross-port, cross-scheme, null origin, and Sec-Fetch-Site: cross-site are rejected.
+    expect(isTrustedBrowserOrigin('https://evil.example', undefined, 'localhost:3334', false)).toBe(false);
+    expect(isTrustedBrowserOrigin('http://localhost:8080', 'same-site', 'localhost:3334', false)).toBe(false);
+    expect(isTrustedBrowserOrigin('http://localhost:3334', 'same-site', 'localhost:3334', true)).toBe(false);
+    expect(isTrustedBrowserOrigin('null', undefined, 'localhost:3334', false)).toBe(false);
+    expect(isTrustedBrowserOrigin(undefined, 'cross-site', 'localhost:3334', false)).toBe(false);
+    expect(isTrustedBrowserOrigin('http://localhost:3334', 'cross-site', 'localhost:3334', false)).toBe(false);
+    expect(isTrustedBrowserOrigin(['http://localhost:3334'], undefined, 'localhost:3334', false)).toBe(false);
   });
 
   it('keeps every system-control operation on the real loopback peer', () => {

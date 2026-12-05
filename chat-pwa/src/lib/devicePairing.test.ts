@@ -24,6 +24,8 @@ const device = {
 
 describe('device pairing client', () => {
   afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     localStorage.clear();
     sessionStorage.clear();
     vi.unstubAllGlobals();
@@ -209,5 +211,70 @@ describe('device pairing client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     cleanup();
+  });
+
+  it('restores cookie-authenticated device scopes when reopening a tab with empty sessionStorage', async () => {
+    vi.spyOn(authHeaders, 'isLocalHostBrowser').mockReturnValue(false);
+    localStorage.setItem('tc-onboarding-complete', 'true');
+    expect(sessionStorage.getItem('trinaxai-device-scopes')).toBeNull();
+    const authChanged = vi.fn();
+    window.addEventListener('trinaxai-device-auth-changed', authChanged);
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      device: { ...device, scopes: ['chat', 'read_private', 'agent'] },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const cleanup = startDeviceRevocationMonitor();
+    try {
+      await vi.waitFor(() => expect(authChanged).toHaveBeenCalled());
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(sessionStorage.getItem('trinaxai-device-scopes') || '[]')).toEqual([
+        'chat',
+        'read_private',
+        'agent',
+      ]);
+    } finally {
+      window.removeEventListener('trinaxai-device-auth-changed', authChanged);
+      cleanup();
+    }
+  });
+
+  it('triggers revocation wipe on reopen with empty sessionStorage when the paired device was revoked', async () => {
+    vi.spyOn(authHeaders, 'isLocalHostBrowser').mockReturnValue(false);
+    localStorage.setItem('tc-onboarding-complete', 'true');
+    const revoked = vi.fn();
+    window.addEventListener(authHeaders.DEVICE_ACCESS_REVOKED_EVENT, revoked, { once: true });
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const cleanup = startDeviceRevocationMonitor();
+    try {
+      await vi.waitFor(() => expect(revoked).toHaveBeenCalledOnce());
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('does not trigger a revocation reload loop or keep polling for a fresh unpaired device', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(authHeaders, 'isLocalHostBrowser').mockReturnValue(false);
+    const revoked = vi.fn();
+    window.addEventListener(authHeaders.DEVICE_ACCESS_REVOKED_EVENT, revoked);
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const cleanup = startDeviceRevocationMonitor();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(revoked).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(authHeaders.DEVICE_ACCESS_REVOKED_EVENT, revoked);
+      cleanup();
+    }
   });
 });
