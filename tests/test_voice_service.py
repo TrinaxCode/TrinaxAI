@@ -742,6 +742,47 @@ def test_non_macos_keeps_pyttsx3_behaviour(platform: str, monkeypatch) -> None:
     assert ("voice", "es-voice") in properties
 
 
+@pytest.mark.parametrize("first_chunk", [0, 20, 60])
+def test_pyttsx3_waits_for_a_file_written_after_run_and_wait_returns(first_chunk: int, monkeypatch) -> None:
+    """The espeak driver can return from runAndWait() before its file is complete."""
+    valid_wav = _make_wav_bytes(b"\x01\x02" * 100)
+    stopped_with: list[int] = []
+    writers: list[threading.Timer] = []
+
+    class LateEngine:
+        def getProperty(self, _name):
+            return []
+
+        def setProperty(self, _name, _value):
+            return None
+
+        def save_to_file(self, _text, path):
+            self.path = path
+
+        def runAndWait(self):
+            with open(self.path, "wb") as stream:
+                stream.write(valid_wav[:first_chunk])
+
+            def finish():
+                with open(self.path, "wb") as stream:
+                    stream.write(valid_wav)
+
+            writers.append(threading.Timer(0.2, finish))
+            writers[-1].start()
+
+        def stop(self):
+            stopped_with.append(os.path.getsize(self.path) if os.path.exists(self.path) else -1)
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setitem(sys.modules, "pyttsx3", types.SimpleNamespace(init=LateEngine))
+
+    try:
+        assert voice_service._tts_pyttsx3("hola", "es") == (valid_wav, "audio/wav")
+    finally:
+        writers[-1].join()
+    assert len(stopped_with) == 1
+
+
 def test_macos_say_raises_runtime_error_on_failure_timeout_and_empty_audio(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(voice_service.tempfile, "tempdir", str(tmp_path))
@@ -828,6 +869,7 @@ def test_empty_or_header_only_audio_raises_runtime_error_across_backends(
             stopped.append(True)
 
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(voice_service, "_TTS_FILE_TIMEOUT", 0.1)
     monkeypatch.setitem(sys.modules, "pyttsx3", types.SimpleNamespace(init=EmptyEngine))
     with pytest.raises(RuntimeError):
         voice_service._tts_pyttsx3("hello", "en")
