@@ -53,7 +53,16 @@ _SAFE_PROGRAMS = {"ls", "pwd", "cat", "head", "tail", "wc", "echo", "grep", "rg"
 # Flags that make an otherwise passive program run another program.
 _RISKY_FLAGS = {"rg": ("--pre", "--pre-glob", "-z", "--search-zip", "--hostname-bin")}
 _SAFE_GIT = {"status", "diff", "log", "show"}
-_RISKY_GIT_FLAGS = ("--output", "--ext-diff", "--textconv", "--exec", "-c", "--config")
+_RISKY_GIT_FLAGS = (
+    "--output",
+    "--ext-diff",
+    "--textconv",
+    "--exec",
+    "--config",
+    "--no-index",
+    "--paginate",
+    "--pathspec-from-file",
+)
 
 
 def _is_risky_flag(program: str, arg: str) -> bool:
@@ -61,6 +70,16 @@ def _is_risky_flag(program: str, arg: str) -> bool:
     if arg.startswith(_RISKY_FLAGS.get(program, ())):
         return True
     return program == "rg" and re.fullmatch(r"-[^-].*", arg) is not None and "z" in arg
+
+
+def _is_risky_git_flag(arg: str) -> bool:
+    """True when ``arg`` enables git execution/file-read flags (including abbreviations)."""
+    if arg.startswith("--") and len(arg) > 2:
+        name = arg.split("=", 1)[0]
+        return any(option.startswith(name) for option in _RISKY_GIT_FLAGS)
+    if arg.startswith("-c"):
+        return True
+    return re.fullmatch(r"-[^-].*", arg) is not None and "O" in arg
 
 
 def _is_passive_rule(rule: str) -> bool:
@@ -95,12 +114,14 @@ def command_rule(command: str) -> str | None:
         argv = shlex.split(raw)
     except ValueError:
         return None
-    exact = " ".join(argv)
+    if not argv:
+        return None
+    exact = shlex.join(argv)
     if argv[0] != Path(argv[0]).name:  # ./tool or /abs/tool: could be anything in the workspace
         return exact
     program = argv[0]
     if program == "git":
-        if len(argv) > 1 and argv[1] in _SAFE_GIT and not any(a.startswith(_RISKY_GIT_FLAGS) for a in argv[2:]):
+        if len(argv) > 1 and argv[1] in _SAFE_GIT and not any(_is_risky_git_flag(a) for a in argv[2:]):
             return f"git {argv[1]}"
         return exact
     if program in _SAFE_PROGRAMS:
@@ -155,25 +176,39 @@ class ApprovalPolicy:
             return f"git:{parsed[0]}"
         return None
 
+    @staticmethod
+    def _may_mutate_workspace(tool: Tool, args: dict[str, Any]) -> bool:
+        if tool.name in EDIT_TOOLS:
+            return True
+        if tool.name == "git":
+            return git_risk(git_input(args)) != READ
+        if tool.name == "run_command":
+            rule = command_rule(str(args.get("command", "")))
+            return not (rule is not None and _is_passive_rule(rule))
+        return False
+
     def auto_decision(self, tool: Tool, args: dict[str, Any]) -> bool | None:
         """``True`` run, ``False`` refuse, ``None`` ask the user."""
-        if tool.name in EDIT_TOOLS:
-            self.edit_generation += 1
         if tool.name == "git" and git_risk(git_input(args)) == READ:
             return True  # status, diff, log ...: nothing changes, so no prompt, even in plan mode
+        decision: bool | None = None
         if self.mode == MODE_YOLO:
-            return True
-        if self.mode == MODE_PLAN:
-            return False
-        if self.mode == MODE_ACCEPT_EDITS and tool.name in EDIT_TOOLS:
-            return True
-        rule = self.rule_for(tool, args)
-        if rule and rule in self.allowed:
-            stale = self.rule_generation.get(rule) != self.edit_generation
-            if tool.name == "run_command" and stale and not _is_passive_rule(rule.removeprefix("run_command:")):
-                return None
-            return True
-        return None
+            decision = True
+        elif self.mode == MODE_PLAN:
+            decision = False
+        elif self.mode == MODE_ACCEPT_EDITS and tool.name in EDIT_TOOLS:
+            decision = True
+        else:
+            rule = self.rule_for(tool, args)
+            if rule and rule in self.allowed:
+                stale = self.rule_generation.get(rule) != self.edit_generation
+                if not (
+                    tool.name == "run_command" and stale and not _is_passive_rule(rule.removeprefix("run_command:"))
+                ):
+                    decision = True
+        if decision is not False and self._may_mutate_workspace(tool, args):
+            self.edit_generation += 1
+        return decision
 
     def remember(self, tool: Tool, args: dict[str, Any]) -> str | None:
         """Persist "don't ask again" for this session; returns the rule label."""

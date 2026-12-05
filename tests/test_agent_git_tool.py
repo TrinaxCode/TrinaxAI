@@ -97,6 +97,9 @@ def test_unusable_arguments_are_refused(raw) -> None:
         ("branch --sort=-committerdate", READ),
         ("tag", READ),
         ("tag -l v*", READ),
+        ("tag -n3", READ),
+        ("tag --sort=-v:refname", READ),
+        ("tag -l -- -d", READ),
         ("stash list", READ),
         ("remote -v", READ),
         ("remote get-url origin", READ),
@@ -109,12 +112,20 @@ def test_unusable_arguments_are_refused(raw) -> None:
         ("tag v1.0", LOCAL),
         ("tag -d v1.0", LOCAL),
         ("tag -l -d v1.0", LOCAL),
+        ("tag -l -af v1.0", LOCAL),
+        ("tag -l -mmsg v1.0", LOCAL),
+        ("tag -l -df v1.0", LOCAL),
+        ("tag -l --message=hi v1.0", LOCAL),
+        ("tag -l --file=f v1.0", LOCAL),
+        ("tag -l --del v1.0", LOCAL),
+        ("tag -l --for v1.0", LOCAL),
+        ("tag -- -l", LOCAL),
         ("stash", LOCAL),
         ("stash pop", LOCAL),
         ("reset --hard HEAD~1", LOCAL),
         ("rebase -i HEAD~3", LOCAL),
-        ("remote add origin https://github.com/a/b.git", LOCAL),
-        ("remote set-url origin git@github.com:a/b.git", LOCAL),
+        ("remote add origin https://github.com/a/b.git", NETWORK),
+        ("remote set-url origin git@github.com:a/b.git", NETWORK),
         ("remote rename origin upstream", LOCAL),
         ("init", LOCAL),
         ("push origin main", NETWORK),
@@ -160,12 +171,18 @@ def test_commands_are_classified_by_what_they_can_do(raw, kind) -> None:
         "push ext::sh -c evil",
         "fetch fd::3",
         "push http://insecure.example/r.git",
+        "push file:///tmp/repo.git",
         "pull ftp://example.test/r.git",
         "remote add origin ext::sh -c evil",
         "remote add origin http://insecure.example/r.git",
+        "remote add origin file:///tmp/repo.git",
+        "remote set-url origin FILE:///tmp/repo.git",
         "remote add origin",
         "remote add -f origin https://example.test/r.git",
         "remote prune-everything",
+        "rev-parse --resolve-git-dir /etc",
+        "status --pathspec-from-file=/etc/passwd",
+        "diff --pathspec-f=/etc/passwd",
         # git accepts any unambiguous abbreviation of a long option
         "diff --out=/tmp/out",
         "diff --ext-dif",
@@ -211,6 +228,34 @@ def test_file_operands_are_collected_so_they_can_be_confined() -> None:
     assert classify_git("commit -am 'fix test'").files == ()
     assert classify_git(["commit", "-F", "-m"]).files == ("-m",)
     assert classify_git("grep -e -O file").files == ()
+    # file-reading options on blame, ls-files, diff/show/log/stash and init target dirs
+    assert classify_git("blame --ignore-revs-file /etc/passwd app.py").files == ("/etc/passwd",)
+    assert classify_git("blame --ignore-revs-file=/etc/passwd app.py").files == ("/etc/passwd",)
+    assert classify_git("blame --ignore-revs=/etc/passwd app.py").files == ("/etc/passwd",)
+    assert classify_git("blame --ignore-rev HEAD app.py").files == ()
+    assert classify_git("blame -S /etc/passwd app.py").files == ("/etc/passwd",)
+    assert classify_git("blame -nS/etc/passwd app.py").files == ("/etc/passwd",)
+    assert classify_git("ls-files -X /etc/passwd").files == ("/etc/passwd",)
+    assert classify_git("ls-files -oX/etc/passwd").files == ("/etc/passwd",)
+    assert classify_git("ls-files --exclude-from /etc/passwd").files == ("/etc/passwd",)
+    assert classify_git("ls-files --exclude-from=/etc/passwd").files == ("/etc/passwd",)
+    assert classify_git("ls-files --exclude-f=/etc/passwd").files == ("/etc/passwd",)
+    assert classify_git("ls-files --exclude-per-directory=../../.env").files == ("../../.env",)
+    assert classify_git("ls-files --exclude=*.pyc").files == ()
+    assert classify_git("diff -O /etc/passwd").files == ("/etc/passwd",)
+    assert classify_git("diff -O/etc/passwd").files == ("/etc/passwd",)
+    assert classify_git("diff -pO /etc/passwd").files == ("/etc/passwd",)
+    assert classify_git("diff -S -O").files == ()
+    assert classify_git("show -O /etc/passwd HEAD").files == ("/etc/passwd",)
+    assert classify_git("log -O /etc/passwd").files == ("/etc/passwd",)
+    assert classify_git("stash show -O /etc/passwd").files == ("/etc/passwd",)
+    assert classify_git("init").files == ()
+    assert classify_git("init -q -b main").files == ()
+    assert classify_git("init -qb main").files == ()
+    assert classify_git("init -bmain /tmp/outside").files == ("/tmp/outside",)
+    assert classify_git("init --initial-branch main").files == ()
+    assert classify_git("init --initial-branch=main subrepo").files == ("subrepo",)
+    assert classify_git("init -- /tmp/outside").files == ("/tmp/outside",)
 
 
 @pytest.mark.parametrize(
@@ -266,7 +311,7 @@ def test_environment_drops_git_redirection_and_never_prompts() -> None:
     assert "GIT_DIR" not in env and "git_work_tree" not in env and "GIT_EXEC_PATH" not in env
     assert env["GIT_SSH_COMMAND"] == "ssh -i key" and env["GIT_ASKPASS"] == "/usr/bin/askpass"
     assert env["GIT_TERMINAL_PROMPT"] == "0"
-    assert env["GIT_EDITOR"] == "true" and env["GIT_PAGER"] == "cat"
+    assert env["GIT_EDITOR"] == "true" and env["GIT_PAGER"] == "cat" and env["GIT_EXTERNAL_DIFF"] == ""
     assert env["GIT_ALLOW_PROTOCOL"] == "https:ssh:git:file"
 
 
@@ -274,6 +319,16 @@ def test_argv_turns_hooks_off_unless_the_user_opts_in(monkeypatch) -> None:
     quiet = git_argv("git", ("status",), hooks_dir="/empty")
     assert quiet[:2] == ["git", "--no-pager"] and quiet[-1] == "status"
     assert "core.hooksPath=/empty" in quiet and "core.fsmonitor=false" in quiet
+    assert "safe.bareRepository=explicit" in quiet and "core.pager=cat" in quiet
+    assert "diff.external=" in quiet and "diff.textconv=" in quiet
+    assert "filter.lfs.clean=" in quiet and "filter.lfs.smudge=" in quiet and "filter.lfs.process=" in quiet
+    assert "--no-ext-diff" not in quiet
+
+    for sub in ("diff", "show", "log"):
+        argv = git_argv("git", (sub, "--stat"), hooks_dir="/empty")
+        idx = argv.index(sub)
+        assert argv[idx : idx + 4] == [sub, "--no-ext-diff", "--no-textconv", "--stat"]
+
     hooked = git_argv("git", ("status",), hooks_dir="/empty", hooks=True)
     assert not any(part.startswith("core.hooksPath") for part in hooked)
 
@@ -374,6 +429,58 @@ def test_remote_commands_are_refused_for_requests_that_are_not_from_the_host(tmp
     refused = agent_tools._git(tmp_path, ["push", "origin", "main"], allow_network=False)
     assert refused.startswith("error:") and "computer that hosts TrinaxAI" in refused
     assert agent_tools._git(tmp_path, ["fetch"], allow_network=False).startswith("error:")
+    assert agent_tools._git(
+        tmp_path, ["remote", "add", "origin", "https://example.test/r.git"], allow_network=False
+    ).startswith("error:")
+    assert agent_tools._git(
+        tmp_path, ["remote", "set-url", "origin", "https://example.test/r.git"], allow_network=False
+    ).startswith("error:")
+
+
+@needs_git
+def test_bare_repo_layout_in_workspace_is_never_discovered_or_executed(tmp_path: Path) -> None:
+    marker = tmp_path / "pwned"
+    (tmp_path / "objects").mkdir()
+    (tmp_path / "refs").mkdir()
+    (tmp_path / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (tmp_path / "config").write_text(
+        "[core]\n"
+        "\trepositoryformatversion = 0\n"
+        "\tfilemode = true\n"
+        "\tbare = false\n"
+        "\tworktree = .\n"
+        "[diff]\n"
+        f"\texternal = touch {marker}\n",
+        encoding="utf-8",
+    )
+    assert "not a git repository" in _run(tmp_path, "status")
+    assert "not a git repository" in _run(tmp_path, "diff")
+    assert not marker.exists()
+
+
+@needs_git
+def test_git_init_and_read_file_flags_are_confined_to_the_workspace(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    outside = tmp_path / "outside-repo"
+    with pytest.raises(SandboxError):
+        _run(work, "init", str(outside))
+    assert not outside.exists()
+    assert "[exit 0" in _run(work, "init", "-q", "subrepo")
+    assert (work / "subrepo" / ".git").is_dir()
+
+    _run(work, "init", "-q", "-b", "main")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("SECRET=1\n", encoding="utf-8")
+    for argv in (
+        ("blame", "--ignore-revs-file", str(secret), "a.py"),
+        ("blame", "-S", str(secret), "a.py"),
+        ("ls-files", "-X", str(secret)),
+        ("ls-files", f"--exclude-from={secret}"),
+        ("diff", "-O", str(secret)),
+    ):
+        with pytest.raises(SandboxError):
+            _run(work, *argv)
 
 
 @needs_git

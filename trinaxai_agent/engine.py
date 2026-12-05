@@ -410,13 +410,14 @@ class AgentEngine:
                     # news: the model has acted on it.
                     mutated = True
                     last_run_failed = False
+                denied_by_user = "was denied by user" in result
                 if name == "run_command":
                     ran_command = True
                     command_text = str(args.get("command") or "")
-                    last_run_failed = is_degraded_tool_result(result)
+                    last_run_failed = is_degraded_tool_result(result) and not denied_by_user
                     if last_run_failed:
                         failed_by_command[command_text] = result
-                    elif command_text in failed_by_command:
+                    elif not denied_by_user and command_text in failed_by_command:
                         # The same command passes now: reporting its earlier failure under the answer would
                         # say it failed after it was fixed. Other commands' failures stay reported.
                         earlier = failed_by_command.pop(command_text)
@@ -424,11 +425,7 @@ class AgentEngine:
                         degraded_results[:] = [r for r in degraded_results if r != earlier]
                 # A refusal by the user is a decision, not an outage: do not
                 # bolt a "what happened / still works" block onto the answer.
-                if (
-                    is_degraded_tool_result(result)
-                    and result not in degraded_results
-                    and "was denied by user" not in result
-                ):
+                if is_degraded_tool_result(result) and result not in degraded_results and not denied_by_user:
                     degraded_results.append(result)
                     if name not in _EXPLORATION_TOOLS:
                         reported_results.append(result)
@@ -530,6 +527,8 @@ class AgentEngine:
                 verified = str((data.get("message") or {}).get("content") or "").strip()
                 if _is_final_answer(verified, used_tools=True):
                     candidate = verified
+        except AgentCancelled:
+            raise
         except Exception:  # noqa: BLE001 - quality pass must not break the turn
             pass
         # LLM self-critique is helpful but not authoritative. Reject answers
@@ -1189,25 +1188,31 @@ _GOTO_TUPLE_FACT = re.compile(
 _GOTO_DRAWS_FACT = re.compile(r"if the pen is down, a line (?:will be |is )drawn")
 
 
+_SYNTAX_ERROR_PHRASES_RE = re.compile(r"error de sintaxis|sintaxis inválida|syntax error|invalid syntax")
+_SYNTAX_NEGATION_RE = re.compile(
+    r"(?:^|[.,;:!?\n])[^.,;:!?\n]*\b(?:no|not|without|free of|zero|neither|nor|"
+    r"doesn't|don't|isn't|aren't|hasn't|sin|ning[uú]n[ao]?)\b(?:\s+[\w']+){0,4}\s*$"
+)
+_COMPILE_FAIL_PHRASES = ("no compila", "no compilará", "does not compile", "won't compile")
+
+
+def _claims_invalid_syntax(text: str) -> bool:
+    """True when ``text`` asserts a syntax/compile failure (ignoring negated statements)."""
+    if any(phrase in text for phrase in _COMPILE_FAIL_PHRASES):
+        return True
+    for match in _SYNTAX_ERROR_PHRASES_RE.finditer(text):
+        if not _SYNTAX_NEGATION_RE.search(text[: match.start()]):
+            return True
+    return False
+
+
 def _grounding_violations(answer: str, evidence: str) -> list[str]:
     """Detect high-confidence contradictions with machine-verified evidence."""
     text = " ".join(answer.lower().split())
     facts = " ".join(evidence.lower().split())
     violations: list[str] = []
 
-    if "syntax=valid" in facts and any(
-        phrase in text
-        for phrase in (
-            "error de sintaxis",
-            "sintaxis inválida",
-            "no compila",
-            "no compilará",
-            "syntax error",
-            "invalid syntax",
-            "does not compile",
-            "won't compile",
-        )
-    ):
+    if "syntax=valid" in facts and _claims_invalid_syntax(text):
         violations.append("contradicts valid syntax")
 
     tuple_is_valid = bool(_GOTO_TUPLE_FACT.search(facts))
@@ -1248,32 +1253,6 @@ def _grounding_violations(answer: str, evidence: str) -> list[str]:
 def _safe_review_fallback(evidence: str) -> str:
     """Build a conservative answer when generated prose contradicts hard facts."""
     spanish = any(token in evidence.lower() for token in ("opina", "revisa", "problemas", "errores"))
-    if "verified turtle.Turtle.goto" in evidence:
-        if spanish:
-            return (
-                "El archivo tiene sintaxis Python válida y los errores señalados inicialmente no "
-                "se sostienen al comprobar el código y la API local de `turtle`.\n\n"
-                "- `xt(i)` y `yt(i)` reciben el entero del bucle `i`, no el objeto `Turtle`.\n"
-                "- `t.goto((x, y))` es válido: `goto` acepta una pareja de coordenadas.\n"
-                "- Con el lápiz abajo, cada `goto` dibuja una línea. Volver a `(0, 0)` no borra "
-                "el trazo: añade el segmento de regreso y produce el patrón de rayos que rellena "
-                "visualmente el corazón.\n"
-                "- `speed(500)` tampoco falla; según la implementación local, cualquier valor "
-                "mayor que 10 se convierte en `0`, es decir, sin animación. Es más claro escribir "
-                "`speed(0)`, pero es una mejora de legibilidad, no una corrección.\n\n"
-                "El único detalle visible respaldado por el orden del código es que el color rojo "
-                "se establece después del primer movimiento; ese primer segmento usa el color "
-                'inicial. Si se quiere todo rojo, conviene mover `t.pencolor("red")` antes del bucle. '
-                "No hay evidencia en este archivo de un error crítico de ejecución."
-            )
-        return (
-            "The file has valid Python syntax, and the initially proposed errors are contradicted "
-            "by the source and the locally inspected `turtle` API. `xt(i)` and `yt(i)` receive the "
-            "loop integer; `goto((x, y))` validly accepts a coordinate pair; and returning to "
-            "`(0, 0)` draws another segment rather than erasing anything, producing the radial fill. "
-            "`speed(500)` maps to speed 0 (no animation). The one supported visual detail is that "
-            "red is set after the first move, so the first outbound segment uses the initial color."
-        )
     if spanish:
         return (
             "No puedo sostener los defectos propuestos porque contradicen evidencia verificada del "

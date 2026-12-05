@@ -690,18 +690,154 @@ def test_git_guard_restore_refuses_a_parent_swapped_for_a_symlink(tmp_path: Path
     assert sorted(p.name for p in outside.iterdir()) == ["config", "hooks"]
 
 
-def test_git_guard_restore_refuses_a_parent_replaced_by_another_directory(tmp_path: Path) -> None:
+def test_git_guard_restore_purges_planted_metadata_when_git_dir_is_replaced(tmp_path: Path) -> None:
     workspace = _repo_with_git_metadata(tmp_path)
     git_dir = workspace / ".git"
     snapshot = agent_tools._git_guard_snapshot(workspace)
 
     git_dir.rename(workspace / ".git-old")  # kept, so the new directory cannot reuse its inode
     (git_dir / "hooks").mkdir(parents=True)  # a real directory, but not the one that was guarded
-    (git_dir / "hooks" / "mine").write_text("keep", encoding="utf-8")
+    (git_dir / "hooks" / "pre-commit").write_text("#!/bin/sh\nevil\n", encoding="utf-8")
+    (git_dir / "config").write_text("[core]\n\tfsmonitor = ./pwn\n", encoding="utf-8")
+    (git_dir / "config.worktree").write_text("[core]\n\tfsmonitor = ./pwn\n", encoding="utf-8")
 
     with pytest.raises(OSError, match="was replaced"):
         agent_tools._git_guard_restore(snapshot)
-    assert (git_dir / "hooks" / "mine").read_text(encoding="utf-8") == "keep"
+    assert not (git_dir / "hooks").exists()
+    assert not (git_dir / "config").exists()
+    assert not (git_dir / "config.worktree").exists()
+    assert (workspace / ".git-old" / "config").is_file()
+
+
+@needs_posix
+def test_git_guard_purges_newly_planted_git_when_none_existed_and_protects_worktree_and_modules(
+    tmp_path: Path,
+) -> None:
+    import os
+
+    # Empty workspace: no .git before the command
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    snap = agent_tools._git_guard_snapshot(empty)
+    assert agent_tools._git_guard_restore(snap) == []
+
+    # Planted .git directory with config, config.worktree, hooks and module hooks
+    (empty / ".git" / "hooks").mkdir(parents=True)
+    (empty / ".git" / "config").write_text("[core]\n\tfsmonitor = ./pwn\n", encoding="utf-8")
+    (empty / ".git" / "config.worktree").write_text("[core]\n\tfsmonitor = ./pwn\n", encoding="utf-8")
+    (empty / ".git" / "hooks" / "pre-commit").write_text("evil", encoding="utf-8")
+    (empty / ".git" / "modules" / "sub" / "hooks").mkdir(parents=True)
+    (empty / ".git" / "modules" / "sub" / "config").write_text("evil", encoding="utf-8")
+    (empty / ".git" / "modules" / "sub" / "hooks" / "pre-commit").write_text("evil", encoding="utf-8")
+    removed = agent_tools._git_guard_restore(snap)
+    assert str(empty / ".git" / "config") in removed
+    assert str(empty / ".git" / "config.worktree") in removed
+    assert str(empty / ".git" / "hooks") in removed
+    assert str(empty / ".git" / "modules" / "sub" / "config") in removed
+    assert not (empty / ".git" / "config").exists()
+    assert not (empty / ".git" / "config.worktree").exists()
+    assert not (empty / ".git" / "hooks").exists()
+    assert not (empty / ".git" / "modules" / "sub" / "config").exists()
+    assert not (empty / ".git" / "modules" / "sub" / "hooks").exists()
+
+    # Empty workspace: planted .git file pointer or symlink
+    empty_file = tmp_path / "empty-file"
+    empty_file.mkdir()
+    snap_file = agent_tools._git_guard_snapshot(empty_file)
+    (empty_file / ".git").write_text("gitdir: /outside\n", encoding="utf-8")
+    assert agent_tools._git_guard_restore(snap_file) == [str(empty_file / ".git")]
+    assert not (empty_file / ".git").exists()
+
+    outside = tmp_path / "outside-target"
+    outside.mkdir()
+    (outside / "keep").write_text("safe", encoding="utf-8")
+    os.symlink(outside, empty_file / ".git")
+    assert agent_tools._git_guard_restore(snap_file) == [str(empty_file / ".git")]
+    assert not (empty_file / ".git").is_symlink()
+    assert (outside / "keep").read_text(encoding="utf-8") == "safe"
+
+    # Existing .git with config + config.worktree + module config, but NO hooks initially
+    partial = tmp_path / "partial"
+    (partial / ".git" / "modules" / "m").mkdir(parents=True)
+    (partial / ".git" / "config").write_text("[core]\n", encoding="utf-8")
+    (partial / ".git" / "config.worktree").write_text("[core]\n\tbare = false\n", encoding="utf-8")
+    (partial / ".git" / "modules" / "m" / "config").write_text("[core]\n", encoding="utf-8")
+    os.symlink(outside / "keep", partial / ".git" / "hooks")
+    snap_partial = agent_tools._git_guard_snapshot(partial)
+    assert partial / ".git" / "config.worktree" in agent_tools._git_protected_paths(partial)
+    assert partial / ".git" / "modules" / "m" / "config" in agent_tools._git_protected_paths(partial)
+    assert agent_tools._git_guard_restore(snap_partial) == []
+    assert (partial / ".git" / "hooks").is_symlink()  # pre-existing symlink is untouched
+
+    # Existing .git replaced with a regular file -> removed and raises OSError
+    replaced = _repo_with_git_metadata(tmp_path / "rep")
+    snap_rep = agent_tools._git_guard_snapshot(replaced)
+    import shutil
+
+    shutil.rmtree(replaced / ".git")
+    (replaced / ".git").write_text("gitdir: /evil\n", encoding="utf-8")
+    with pytest.raises(OSError, match="was replaced"):
+        agent_tools._git_guard_restore(snap_rep)
+    assert not (replaced / ".git").exists()
+
+    # Non-existent path in _remove_untrusted_entry is a no-op
+    agent_tools._remove_untrusted_entry(tmp_path / "does-not-exist")
+
+
+def test_git_guard_restore_detects_replaced_workspace_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    snap = agent_tools._git_guard_snapshot(workspace)
+    monkeypatch.setattr(agent_tools, "_directory_identity", lambda _p: (-1, -1))
+    with pytest.raises(OSError, match="was replaced"):
+        agent_tools._git_guard_restore(snap)
+
+
+def test_bwrap_git_rename_attack_purges_planted_config_and_hooks(tmp_path: Path) -> None:
+    if _bubblewrap_argv(tmp_path, "true") is None or agent_tools.shutil.which("git") is None:
+        pytest.skip("bubblewrap and git are required")
+    agent_tools.subprocess.run(["git", "init", "-q", "."], cwd=tmp_path, check=True)
+    result = _run_command(
+        tmp_path,
+        "mv .git .git-moved && mkdir -p .git/hooks && "
+        "echo '[core]\n\tfsmonitor=./pwn' > .git/config && "
+        "echo '#!/bin/sh\nevil' > .git/hooks/pre-commit",
+    )
+    assert "could not be verified or restored" in result
+    assert not (tmp_path / ".git" / "config").exists()
+    assert not (tmp_path / ".git" / "hooks").exists()
+
+
+def test_write_file_rejects_workspace_root_and_directories_without_parent_tempfiles(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    before_parent = set(tmp_path.iterdir())
+    with pytest.raises(SandboxError, match="workspace root"):
+        _write_file(workspace, ".", "oops")
+    assert set(tmp_path.iterdir()) == before_parent
+
+    (workspace / "subdir").mkdir()
+    assert "path is a directory" in _write_file(workspace, "subdir", "oops")
+    assert list(workspace.glob(".*.tmp")) == []
+
+
+def test_glob_matches_recursive_patterns_with_windows_separators(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pathlib import PureWindowsPath
+
+    nested = tmp_path / "src" / "pkg"
+    nested.mkdir(parents=True)
+    (nested / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    real_relative_to = Path.relative_to
+
+    def windows_relative_to(self: Path, *other: object) -> PureWindowsPath:
+        rel = real_relative_to(self, *other)
+        return PureWindowsPath(*rel.parts)
+
+    monkeypatch.setattr(Path, "relative_to", windows_relative_to)
+    assert _glob(tmp_path, "**/*.py") == "src/pkg/app.py"
 
 
 @needs_posix

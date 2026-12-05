@@ -215,15 +215,13 @@ def _make_callbacks(
 ) -> dict[str, Any]:
     """Callbacks for the dedicated ``trinaxai agent`` command.
 
-    ``yolo`` keeps its historical meaning: ``on_confirm`` is ``None`` so the engine
-    never asks. Pass ``policy``/``renderer`` to share them with the REPL.
+    ``on_confirm`` always consults ``policy`` dynamically so starting with
+    ``--yolo`` and switching later via ``/mode plan``, ``/mode default``,
+    ``/yolo`` or ``Shift+Tab`` immediately re-enables confirmation.
     """
     policy = policy or ApprovalPolicy(mode=normalize_mode(None, yolo=yolo))
     renderer = renderer or AgentRenderer(ui, policy)
-    callbacks = renderer.callbacks()
-    if yolo:
-        callbacks["on_confirm"] = None
-    return callbacks
+    return renderer.callbacks()
 
 
 def make_dynamic_callbacks(
@@ -371,7 +369,7 @@ def _build_engine(args: Any, ui: Any, yolo: bool, config: Any = None) -> AgentEn
         max_steps=max_steps,
         num_ctx=_resolve_num_ctx(config),
         config=config,
-        callbacks=renderer.callbacks() if not policy.yolo else _make_callbacks(ui, True, policy, renderer),
+        callbacks=renderer.callbacks(),
         renderer=renderer,
         policy=policy,
     )
