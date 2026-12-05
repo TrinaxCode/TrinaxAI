@@ -543,7 +543,7 @@ def source_id_for_root(root: str, *, explicit_id: str | None = None) -> str:
 def _process_is_alive(pid: int) -> bool:
     if pid <= 0:
         return False
-    if os.name == "nt" or sys.platform == "win32":
+    if sys.platform == "win32":
         # Never call os.kill(pid, 0) on Windows: it maps to CTRL_C_EVENT and can
         # terminate live processes or fail with WinError 6 on detached processes.
         try:
