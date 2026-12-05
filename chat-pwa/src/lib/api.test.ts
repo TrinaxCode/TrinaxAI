@@ -245,12 +245,27 @@ describe('api helpers', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ answer: 'Verified' }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     try {
-      await runResearch('latest Python release', { webSearch, depth, thinking: true });
+      await runResearch('latest Python release', { webSearch, depth });
       for (const [, init] of fetchMock.mock.calls) {
         expect(JSON.parse(init.body).think).toBe(think);
       }
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([true, false])('honors an explicit thinking=%s from the caller on a quick web lookup', async (thinking) => {
+    localStorage.setItem('tc-thinking-mode', thinking ? '0' : '1');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ answer: 'Verified' }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await runResearch('latest Python release', { webSearch: true, depth: 1, thinking });
+      expect(JSON.parse(fetchMock.mock.calls.at(-1)?.[1].body).think).toBe(thinking);
+    } finally {
+      vi.unstubAllGlobals();
+      localStorage.removeItem('tc-thinking-mode');
     }
   });
 

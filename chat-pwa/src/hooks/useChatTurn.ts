@@ -1,5 +1,5 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import { ApiError, MAX_CONTINUATIONS, buildWebSearchQuery, getRelevantMemoryContext, mergeContinuation, runResearch, thinkingModeEnabled, type ChatEngine, type ChatMessage, type ChatResearchMetadata, type ResearchResult } from '../lib/api';
+import { ApiError, MAX_CONTINUATIONS, buildWebSearchQuery, getRelevantMemoryContext, mergeContinuation, runResearch, type ChatEngine, type ChatMessage, type ChatResearchMetadata, type ResearchResult } from '../lib/api';
 import { deviceSessionHasScope, isLocalHostBrowser } from '../lib/authHeaders';
 import { compactAgentContext, newHandoffId, persistTurnDecision, type AgentHandoff, type TurnRouteDecision } from '../components/chat/modeRouter';
 import type { ActivityKind } from '../components/chat/activityMessages';
@@ -181,7 +181,6 @@ export function useChatTurn({
           context: webSearchRequested ? webPlan.context : undefined,
           includeLocal: false,
           signal: controller.signal,
-          thinking: thinkingModeEnabled(),
           onToken: (token) => {
             stopActivity();
             externalStream?.onToken(token);
