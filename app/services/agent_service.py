@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from app.schemas import AgentCancelRequest
-from app.security.admin_auth import authorize_scope, proxy_secret_file
+from app.security.admin_auth import _device_token, authorize_scope, proxy_secret_file
 from app.security.device_auth import credential_files
 from trinaxai.errors import ErrorCategory, classify_error
 from trinaxai_agent import DEFAULT_TOOLS, AgentEngine, Tool, format_tool_failure  # noqa: E402
@@ -301,6 +301,11 @@ def _http_yolo_enabled() -> bool:
 def _authorize_http_yolo(req: AgentRequest, request: Request) -> None:
     if not req.yolo:
         return
+    if _is_device_request(request) or _device_token(request):
+        raise HTTPException(
+            status_code=403,
+            detail="HTTP yolo mode is not available to paired device credentials.",
+        )
     authorize_scope(request, "agent_yolo")
     if not _http_yolo_enabled():
         raise HTTPException(
@@ -539,7 +544,28 @@ def _queue_event(session: dict, event: object, *, terminal: bool = False) -> boo
         return False
 
 
+_SAFE_ARG_MAX_CHARS = 1200
+_SAFE_ARG_HEAD_CHARS = 800
+_SAFE_ARG_TAIL_CHARS = 400
+_SAFE_COMMAND_MAX_CHARS = 16_384
+_SAFE_COMMAND_KEYS = frozenset({"command", "args"})
+
+
+def _arg_text(value: object) -> str:
+    return shlex.join(str(item) for item in value) if isinstance(value, (list, tuple)) else str(value)
+
+
+def _truncate_preserving_ends(text: str, *, head: int, tail: int) -> str:
+    omitted = len(text) - head - tail
+    return f"{text[:head]}…({omitted} chars truncated)…{text[-tail:]}"
+
+
 def _wait_for_approval(session: dict, tool: Tool, args: dict) -> bool:
+    if tool.name in {"run_command", "git"} and any(
+        len(_arg_text(args[key])) > _SAFE_COMMAND_MAX_CHARS for key in _SAFE_COMMAND_KEYS if key in args
+    ):
+        LOG.warning("Refused HTTP approval for oversized %s payload", tool.name)
+        return False
     approval_id = uuid.uuid4().hex
     event = threading.Event()
     pending: dict[str, Any] = {"event": event, "approved": False}
@@ -572,11 +598,20 @@ def _wait_for_approval(session: dict, tool: Tool, args: dict) -> bool:
 
 
 def _safe_args(args: dict) -> dict:
-    """Trim large tool arguments so a huge file body doesn't bloat the SSE event."""
+    """Format tool arguments for SSE without hiding dangerous command tails."""
     out: dict = {}
     for key, value in args.items():
-        text = shlex.join(str(item) for item in value) if isinstance(value, (list, tuple)) else str(value)
-        out[key] = text if len(text) <= 1200 else text[:1200] + "…(truncated)"
+        text = _arg_text(value)
+        if key in _SAFE_COMMAND_KEYS:
+            if len(text) <= _SAFE_COMMAND_MAX_CHARS:
+                out[key] = text
+            else:
+                half = _SAFE_COMMAND_MAX_CHARS // 2
+                out[key] = _truncate_preserving_ends(text, head=half, tail=half)
+        elif len(text) <= _SAFE_ARG_MAX_CHARS:
+            out[key] = text
+        else:
+            out[key] = _truncate_preserving_ends(text, head=_SAFE_ARG_HEAD_CHARS, tail=_SAFE_ARG_TAIL_CHARS)
     return out
 
 

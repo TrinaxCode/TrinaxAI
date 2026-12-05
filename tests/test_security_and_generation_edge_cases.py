@@ -180,6 +180,18 @@ def test_proxy_secret_creation_races_and_failures(monkeypatch, tmp_path: Path) -
     monkeypatch.setattr(admin_auth, "_proxy_secret_path", lambda: failed)
     monkeypatch.setattr(admin_auth.os, "open", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("denied")))
     assert admin_auth._load_proxy_secret() == b""
+    assert admin_auth._PROXY_SECRET is None
+
+    # After a transient empty-file startup race, a subsequent read picks up the secret.
+    raced = tmp_path / "empty-then-ready"
+    raced.write_text("", encoding="utf-8")
+    monkeypatch.setattr(admin_auth, "_PROXY_SECRET", None)
+    monkeypatch.setattr(admin_auth, "_proxy_secret_path", lambda: raced)
+    monkeypatch.setattr(admin_auth.os, "open", lambda *_args, **_kwargs: (_ for _ in ()).throw(FileExistsError))
+    assert admin_auth._load_proxy_secret() == b""
+    assert admin_auth._PROXY_SECRET is None
+    raced.write_text("ready-secret", encoding="utf-8")
+    assert admin_auth._load_proxy_secret() == b"ready-secret"
 
 
 def test_device_storage_and_authentication_edges(monkeypatch, tmp_path: Path) -> None:

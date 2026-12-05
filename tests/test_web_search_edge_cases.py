@@ -381,22 +381,66 @@ def test_web_provider_searchers_and_fallbacks(monkeypatch):
         web._search_brave("query", 5)
 
     monkeypatch.setattr(web.config, "WEB_SEARCH_SEARXNG_URL", "https://search.example")
-    monkeypatch.setattr(web, "_validated_provider_url", lambda _url: "https://search.example")
     monkeypatch.setattr(
-        web.httpx,
-        "get",
-        lambda *args, **kwargs: _SearchResponse(
-            payload={
-                "results": [{"title": "Searx", "url": "https://example.com/s", "content": "Found"}, {"url": "bad"}]
-            }
+        web,
+        "_validated_provider_target",
+        lambda _url: ("https", "search.example", 443, "", ["93.184.216.34"]),
+    )
+    monkeypatch.setattr(
+        web,
+        "_open_pinned_response",
+        lambda *_args, **_kwargs: (
+            _BodyResponse(
+                json.dumps(
+                    {
+                        "results": [
+                            {"title": "Searx", "url": "https://example.com/s", "content": "Found"},
+                            {"url": "bad"},
+                        ]
+                    }
+                ).encode("utf-8"),
+                status=200,
+            ),
+            _BodyConnection(),
         ),
     )
     assert web._search_searxng("query", 5)[0]["title"] == "Searx"
-    monkeypatch.setattr(web, "_validated_provider_url", lambda _url: (_ for _ in ()).throw(web.PageFetchError("bad")))
+    monkeypatch.setattr(
+        web,
+        "_open_pinned_response",
+        lambda *_args, **_kwargs: (_BodyResponse(b"", status=502), _BodyConnection()),
+    )
+    with pytest.raises(web.WebSearchError, match="HTTP 502"):
+        web._search_searxng("query", 5)
+    monkeypatch.setattr(
+        web,
+        "_open_pinned_response",
+        lambda *_args, **_kwargs: (_BodyResponse(b"[]", status=200), _BodyConnection()),
+    )
+    with pytest.raises(web.WebSearchError, match="invalid JSON"):
+        web._search_searxng("query", 5)
+    monkeypatch.setattr(
+        web,
+        "_open_pinned_response",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(web.PageFetchError("timed out")),
+    )
+    with pytest.raises(web.WebSearchError, match="request failed"):
+        web._search_searxng("query", 5)
+    monkeypatch.setattr(
+        web, "_validated_provider_target", lambda _url: (_ for _ in ()).throw(web.PageFetchError("bad"))
+    )
     with pytest.raises(web.WebSearchError, match="invalid"):
         web._search_searxng("query", 5)
-    monkeypatch.setattr(web, "_validated_provider_url", lambda _url: "https://search.example")
-    monkeypatch.setattr(web.httpx, "get", lambda *args, **kwargs: _SearchResponse(status_code=302))
+    monkeypatch.setattr(
+        web,
+        "_validated_provider_target",
+        lambda _url: ("https", "search.example", 443, "", ["93.184.216.34"]),
+    )
+    monkeypatch.setattr(
+        web,
+        "_open_pinned_response",
+        lambda *_args, **_kwargs: (_BodyResponse(b"", status=302), _BodyConnection()),
+    )
     with pytest.raises(web.WebSearchError, match="redirect"):
         web._search_searxng("query", 5)
     monkeypatch.setattr(web.config, "WEB_SEARCH_SEARXNG_URL", "")

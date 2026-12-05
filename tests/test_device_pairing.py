@@ -599,3 +599,18 @@ def test_only_localhost_can_change_device_permissions(pairing_store: Path, monke
     with TestClient(app, client=("192.168.1.44", 50103)) as remote:
         me = remote.get("/v1/pairing/me", headers=cookie)
         assert me.json()["device"]["scopes"] == ["chat", "index"]
+
+
+def test_loopback_device_token_without_web_scope_fails_closed(
+    pairing_store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(admin_auth, "ADMIN_TOKEN", "")
+    code = create_pairing_code(["chat"], now=100)["code"]
+    token = claim_pairing_code(code, "Restricted", now=101)["token"]
+
+    for candidate in (token, "txd_" + "0" * 24 + "_" + "a" * 32):
+        request = _request("/v1/research", method="POST", client="127.0.0.1", token=candidate)
+        with pytest.raises(HTTPException) as denied:
+            admin_auth.authorize_scope(request, "web")
+        assert denied.value.status_code == 403
+        assert getattr(request.state, "trinaxai_identity", None) is None

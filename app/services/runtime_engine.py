@@ -21,8 +21,14 @@ def _index_process_lock():
 def _inference_process_lock():
     """Coordinate Ollama-heavy work across FastAPI and the PWA gateway."""
     runtime = _runtime()
+    configured = runtime.os.getenv("TRINAXAI_INFERENCE_LOCK_FILE", "").strip()
+    lock_path = (
+        runtime.os.path.expanduser(configured)
+        if configured
+        else runtime.os.path.join(runtime.config.PERSIST_DIR, ".inference.lock")
+    )
     return runtime.exclusive_process_lock(
-        runtime.os.path.join(runtime.config.PERSIST_DIR, ".inference.lock"),
+        lock_path,
         timeout=runtime.config._env_float(
             "TRINAXAI_INFERENCE_QUEUE_TIMEOUT",
             600.0,
@@ -108,6 +114,9 @@ def _write_collections_unlocked(collections: list[dict]) -> None:
     runtime.atomic_write_json(runtime.config.COLLECTIONS_PATH, {"collections": collections})
 
 
+_LLM_CACHE_MAX_ENTRIES = 32
+
+
 def get_llm(
     model: str,
     *,
@@ -138,21 +147,28 @@ def get_llm(
         thinking,
     )
     with runtime.state.llm_cache_lock:
-        if cache_key not in runtime.state.llm_cache:
-            runtime.state.llm_cache[cache_key] = runtime.config.make_llm(
-                temperature=temperature,
-                model=model,
-                keep_alive=keep_alive,
-                aggressive_quant=aggressive_quant,
-                num_ctx=num_ctx,
-                num_predict=num_predict,
-                top_p=top_p,
-                top_k=top_k,
-                repeat_penalty=repeat_penalty,
-                stop=stop,
-                thinking=thinking,
-            )
-        return runtime.state.llm_cache[cache_key]
+        cache = runtime.state.llm_cache
+        if cache_key in cache:
+            instance = cache.pop(cache_key)
+            cache[cache_key] = instance
+            return instance
+        instance = runtime.config.make_llm(
+            temperature=temperature,
+            model=model,
+            keep_alive=keep_alive,
+            aggressive_quant=aggressive_quant,
+            num_ctx=num_ctx,
+            num_predict=num_predict,
+            top_p=top_p,
+            top_k=top_k,
+            repeat_penalty=repeat_penalty,
+            stop=stop,
+            thinking=thinking,
+        )
+        cache[cache_key] = instance
+        while len(cache) > _LLM_CACHE_MAX_ENTRIES:
+            cache.pop(next(iter(cache)))
+        return instance
 
 
 def _reconcile_index_collections(docstore) -> None:
