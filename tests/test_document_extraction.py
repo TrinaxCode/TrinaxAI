@@ -280,3 +280,60 @@ def test_memory_fallback_never_persists_model_error(monkeypatch, tmp_path) -> No
 
     assert result["summary"] == "Prefiere respuestas breves"
     assert "LLM unavailable" not in result["summary"]
+
+
+@pytest.mark.asyncio
+async def test_document_extract_reads_and_validates_before_acquiring_slot(monkeypatch) -> None:
+    import asyncio
+
+    slots = BoundedSemaphore(1)
+    monkeypatch.setattr(document_service, "_document_slots", slots)
+    monkeypatch.setattr(document_service, "enforce_rate_limit", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(document_service, "DOC_EXTRACT_MAX_BYTES", 4)
+
+    class StubUpload:
+        def __init__(self, filename: str, chunks: list[bytes]) -> None:
+            self.filename = filename
+            self._chunks = iter(chunks)
+            self.closed = False
+
+        async def read(self, _size: int) -> bytes:
+            return next(self._chunks)
+
+        async def close(self) -> None:
+            self.closed = True
+
+    # Hold the sole extraction slot; empty and oversized uploads must fail
+    # immediately without ever waiting on _document_slots.
+    assert slots.acquire(blocking=False)
+    try:
+        empty_upload = StubUpload("empty.txt", [b""])
+        with pytest.raises(HTTPException) as empty_exc:
+            await document_service.document_extract(SimpleNamespace(), empty_upload)
+        assert empty_exc.value.status_code == 400
+        assert empty_upload.closed
+
+        big_upload = StubUpload("big.txt", [b"12345"])
+        with pytest.raises(HTTPException) as big_exc:
+            await document_service.document_extract(SimpleNamespace(), big_upload)
+        assert big_exc.value.status_code == 413
+        assert big_upload.closed
+
+        # A valid upload waits cleanly until the slot is released, then completes.
+        valid_upload = StubUpload("ok.txt", [b"ok", b""])
+
+        async def release_soon() -> None:
+            await asyncio.sleep(0.06)
+            slots.release()
+
+        releaser = asyncio.create_task(release_soon())
+        try:
+            result = await document_service.document_extract(SimpleNamespace(), valid_upload)
+        finally:
+            await releaser
+        assert result["ok"] is True
+        assert result["text"] == "ok"
+        assert valid_upload.closed
+    finally:
+        if slots.acquire(blocking=False):
+            slots.release()

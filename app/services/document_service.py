@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import pathlib
 import zipfile
@@ -341,6 +342,11 @@ def _extract_document_text(filename: str, data: bytes) -> str:
     return _decode_text_bytes(data).strip()
 
 
+async def _acquire_document_slot_async() -> None:
+    while not _document_slots.acquire(blocking=False):
+        await asyncio.sleep(0.05)
+
+
 async def document_extract(request: Request, file: UploadFile = File(...)):
     """Extract plain text from an uploaded document (PDF/DOCX/PPTX/text).
 
@@ -351,7 +357,6 @@ async def document_extract(request: Request, file: UploadFile = File(...)):
     name = file.filename or "document"
     data = bytearray()
     total_bytes = 0
-    await run_in_threadpool(_document_slots.acquire)
     try:
         while True:
             chunk = await file.read(1024 * 1024)
@@ -364,13 +369,15 @@ async def document_extract(request: Request, file: UploadFile = File(...)):
                     detail=(f"Document is too large for temporary extraction. Limit: {DOC_EXTRACT_MAX_BYTES} bytes."),
                 )
             data.extend(chunk)
-        if data:
-            text = await run_in_threadpool(_extract_document_text, name, data)
     finally:
-        _document_slots.release()
         await file.close()
     if not data:
         raise HTTPException(status_code=400, detail="Empty file.")
+    await _acquire_document_slot_async()
+    try:
+        text = await run_in_threadpool(_extract_document_text, name, data)
+    finally:
+        _document_slots.release()
     if not text.strip():
         raise HTTPException(status_code=422, detail="No readable text found in this document.")
     truncated = len(text) > DOC_EXTRACT_MAX_CHARS

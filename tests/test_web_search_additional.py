@@ -217,6 +217,41 @@ def test_unexpected_page_failure_keeps_a_safe_snippet(monkeypatch) -> None:
     assert "private diagnostic" not in str(results[0])
 
 
+class _PinnedResponse:
+    def __init__(self, payload: object = None, status: int = 200) -> None:
+        import json
+
+        self.status = status
+        self.headers: dict[str, str] = {}
+        self._body = json.dumps(payload).encode("utf-8") if payload is not None else b""
+        self._offset = 0
+        self.closed = False
+
+    def read(self, size: int = -1) -> bytes:
+        if size < 0:
+            chunk = self._body[self._offset :]
+            self._offset = len(self._body)
+            return chunk
+        chunk = self._body[self._offset : self._offset + size]
+        self._offset += len(chunk)
+        return chunk
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _PinnedConnection:
+    def __init__(self) -> None:
+        self.timeout: float | None = None
+        self.closed = False
+
+    def settimeout(self, value: float) -> None:
+        self.timeout = value
+
+    def close(self) -> None:
+        self.closed = True
+
+
 def test_brave_and_searxng_normalize_provider_results(monkeypatch) -> None:
     monkeypatch.setattr(config, "WEB_SEARCH_BRAVE_API_KEY", "")
     with pytest.raises(web.WebSearchError, match="requires"):
@@ -232,23 +267,30 @@ def test_brave_and_searxng_normalize_provider_results(monkeypatch) -> None:
         "getaddrinfo",
         lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
     )
-    responses = iter(
-        [
-            _Response(
-                {
-                    "web": {
-                        "results": [
-                            {
-                                "title": "Brave",
-                                "url": "https://example.com/brave",
-                                "description": "Description",
-                                "extra_snippets": ["Extra"],
-                            }
-                        ]
-                    }
+    monkeypatch.setattr(
+        web.httpx,
+        "get",
+        lambda *_args, **_kwargs: _Response(
+            {
+                "web": {
+                    "results": [
+                        {
+                            "title": "Brave",
+                            "url": "https://example.com/brave",
+                            "description": "Description",
+                            "extra_snippets": ["Extra"],
+                        }
+                    ]
                 }
-            ),
-            _Response(
+            }
+        ),
+    )
+    pinned_calls: list[tuple] = []
+
+    def fake_open_pinned(scheme, hostname, port, path, addresses, deadline, *, headers=None):
+        pinned_calls.append((scheme, hostname, port, path, addresses, headers))
+        return (
+            _PinnedResponse(
                 {
                     "results": [
                         {
@@ -259,12 +301,20 @@ def test_brave_and_searxng_normalize_provider_results(monkeypatch) -> None:
                     ]
                 }
             ),
-        ]
-    )
-    monkeypatch.setattr(web.httpx, "get", lambda *_args, **_kwargs: next(responses))
+            _PinnedConnection(),
+        )
+
+    monkeypatch.setattr(web, "_open_pinned_response", fake_open_pinned)
 
     assert web._search_brave("query", 2)[0]["snippet"] == "Description Extra"
     assert web._search_searxng("query", 2)[0]["title"] == "SearX"
+    assert pinned_calls[0][:5] == (
+        "https",
+        "search.example",
+        443,
+        "/search?q=query&format=json&safesearch=1",
+        ["93.184.216.34"],
+    )
 
 
 def test_searxng_provider_rejects_private_targets_and_redirects(monkeypatch) -> None:
@@ -278,22 +328,13 @@ def test_searxng_provider_rejects_private_targets_and_redirects(monkeypatch) -> 
         "getaddrinfo",
         lambda *_args, **_kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
     )
-    captured = {}
-
-    class Redirect:
-        status_code = 302
-
-        def raise_for_status(self):
-            return None
-
-    def fake_get(*_args, **kwargs):
-        captured.update(kwargs)
-        return Redirect()
-
-    monkeypatch.setattr(web.httpx, "get", fake_get)
+    monkeypatch.setattr(
+        web,
+        "_open_pinned_response",
+        lambda *_args, **_kwargs: (_PinnedResponse(status=302), _PinnedConnection()),
+    )
     with pytest.raises(web.WebSearchError, match="redirect"):
         web._search_searxng("query", 1)
-    assert captured["follow_redirects"] is False
 
 
 def test_searxng_accepts_only_documented_loopback_endpoint(monkeypatch) -> None:
@@ -305,19 +346,93 @@ def test_searxng_accepts_only_documented_loopback_endpoint(monkeypatch) -> None:
     assert web._validated_provider_url("http://127.0.0.1:8080") == "http://127.0.0.1:8080"
     assert settings._validate_searxng_url("http://127.0.0.1:8080/") == "http://127.0.0.1:8080"
     monkeypatch.setattr(config, "WEB_SEARCH_SEARXNG_URL", "http://127.0.0.1:8080")
-    requested = {}
+    requested: dict[str, object] = {}
 
-    def fake_get(url, **kwargs):
-        requested.update(url=url, **kwargs)
-        return _Response({"results": []})
+    def fake_open_pinned(scheme, hostname, port, path, addresses, deadline, *, headers=None):
+        requested.update(scheme=scheme, hostname=hostname, port=port, path=path, addresses=addresses)
+        return _PinnedResponse({"results": []}), _PinnedConnection()
 
-    monkeypatch.setattr(web.httpx, "get", fake_get)
+    monkeypatch.setattr(web, "_open_pinned_response", fake_open_pinned)
     assert web._search_searxng("query", 1) == []
-    assert requested["url"] == "http://127.0.0.1:8080/search"
+    assert requested == {
+        "scheme": "http",
+        "hostname": "127.0.0.1",
+        "port": 8080,
+        "path": "/search?q=query&format=json&safesearch=1",
+        "addresses": ["127.0.0.1"],
+    }
 
     for url in ("http://127.0.0.1", "http://127.0.0.1:8081", "http://10.0.0.7:8080"):
         with pytest.raises(web.PageFetchError):
             web._validated_provider_url(url)
+
+
+def test_searxng_pins_public_ip_against_dns_rebinding(monkeypatch) -> None:
+    monkeypatch.setattr(config, "WEB_SEARCH_SEARXNG_URL", "https://rebind.example")
+    lookups = 0
+
+    def flaky_dns(*_args, **_kwargs):
+        nonlocal lookups
+        lookups += 1
+        if lookups == 1:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 443))]
+
+    monkeypatch.setattr(web.socket, "getaddrinfo", flaky_dns)
+    connected: list[tuple[str, int]] = []
+    sni_hosts: list[str] = []
+    sent_payloads: list[bytes] = []
+
+    class FakeSocket:
+        def settimeout(self, _value):
+            return None
+
+        def sendall(self, data: bytes):
+            sent_payloads.append(data)
+
+        def close(self):
+            return None
+
+    class FakeTLSContext:
+        minimum_version = None
+
+        def wrap_socket(self, sock, *, server_hostname: str):
+            sni_hosts.append(server_hostname)
+            return sock
+
+    class FakeHTTPResponse:
+        def __init__(self, _sock):
+            self.status = 200
+            self.headers: dict[str, str] = {}
+            self._body = b'{"results":[{"title":"Pinned","url":"https://example.com/p","content":"Safe"}]}'
+            self._done = False
+
+        def begin(self):
+            return None
+
+        def read(self, _size: int = -1) -> bytes:
+            if self._done:
+                return b""
+            self._done = True
+            return self._body
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(
+        web.socket,
+        "create_connection",
+        lambda address, timeout=None: connected.append(address) or FakeSocket(),
+    )
+    monkeypatch.setattr(web.ssl, "create_default_context", lambda: FakeTLSContext())
+    monkeypatch.setattr(web.http.client, "HTTPResponse", FakeHTTPResponse)
+
+    results = web._search_searxng("query", 1)
+    assert results[0]["title"] == "Pinned"
+    assert lookups == 1
+    assert connected == [("93.184.216.34", 443)]
+    assert sni_hosts == ["rebind.example"]
+    assert b"Host: rebind.example\r\n" in sent_payloads[0]
 
 
 def test_searxng_loopback_dns_rebinding_stays_blocked(monkeypatch) -> None:

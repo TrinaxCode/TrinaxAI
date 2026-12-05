@@ -21,7 +21,9 @@ from .shared_runtime import (
     Response,
     _authorize_system,
     _clear_index_runtime_caches,
+    _client_host,
     _default_collection,
+    _is_local_client,
     _write_collections_unlocked,
     config,
     json,
@@ -159,6 +161,26 @@ def _factory_reset_runtime_state(reset_state: dict[str, str]) -> dict[str, Any]:
 
 
 _APP_STATE_SCHEMA_VERSION = 2
+_AGENT_WORKSPACE_KEY_PREFIX = "tc-agent-workspace"
+
+
+def _is_agent_workspace_key(key: str) -> bool:
+    return key.startswith(_AGENT_WORKSPACE_KEY_PREFIX)
+
+
+def _can_write_agent_workspace(request: Request) -> bool:
+    identity = getattr(getattr(request, "state", None), "trinaxai_identity", None)
+    if not isinstance(identity, dict):
+        return False
+    kind = identity.get("kind")
+    if kind == "local":
+        return True
+    if kind == "admin":
+        return _is_local_client(_client_host(request))
+    if kind == "device":
+        scopes = identity.get("scopes") or ()
+        return "agent" in scopes
+    return False
 
 
 def _clean_app_state_values(values: object) -> dict[str, str]:
@@ -348,13 +370,28 @@ async def app_state_put(req: AppStateRequest, request: Request):
 
         next_values = dict(document["values"])
         if req.operations is not None:
+            if any(_is_agent_workspace_key(op.key) for op in req.operations) and not _can_write_agent_workspace(
+                request
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Updating agent workspace state requires localhost access or the agent scope.",
+                )
             for operation in req.operations:
                 if operation.op == "set":
                     next_values[operation.key] = operation.value or ""
                 else:
                     next_values.pop(operation.key, None)
         else:
-            next_values.update(_clean_app_state_values(req.values))
+            cleaned = _clean_app_state_values(req.values)
+            if any(
+                _is_agent_workspace_key(key) and value != document["values"].get(key) for key, value in cleaned.items()
+            ) and not _can_write_agent_workspace(request):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Updating agent workspace state requires localhost access or the agent scope.",
+                )
+            next_values.update(cleaned)
 
         changed = next_values != document["values"]
         if changed:

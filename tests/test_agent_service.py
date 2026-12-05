@@ -168,9 +168,36 @@ class AgentServiceHelperTests(unittest.TestCase):
             self.assertEqual(self.svc._agent_num_ctx(), 4096)
 
     def test_safe_args_truncates_large_values(self) -> None:
-        out = self.svc._safe_args({"content": "x" * 5000, "path": "a.txt"})
-        self.assertTrue(out["content"].endswith("…(truncated)"))
+        out = self.svc._safe_args({"content": "HEAD" + ("x" * 5000) + "TAIL", "path": "a.txt"})
+        self.assertTrue(out["content"].startswith("HEAD"))
+        self.assertIn("chars truncated", out["content"])
+        self.assertTrue(out["content"].endswith("TAIL"))
         self.assertEqual(out["path"], "a.txt")
+
+    def test_safe_args_preserves_command_tails_and_refuses_oversized_approvals(self) -> None:
+        from types import SimpleNamespace
+
+        long_cmd = "echo " + ("a" * 3000) + "; rm -rf /tmp/danger"
+        out = self.svc._safe_args({"command": long_cmd, "args": ["push", "a" * 3000, "--force"]})
+        self.assertEqual(out["command"], long_cmd)
+        self.assertIn("--force", out["args"])
+
+        oversized_cmd = "echo " + ("b" * 20_000) + "; rm -rf /"
+        safe_over = self.svc._safe_args({"command": oversized_cmd})
+        self.assertIn("chars truncated", safe_over["command"])
+        self.assertTrue(safe_over["command"].endswith("; rm -rf /"))
+
+        session_id, session = self.svc._register_session()
+        try:
+            approved = self.svc._wait_for_approval(
+                session,
+                SimpleNamespace(name="run_command"),
+                {"command": oversized_cmd},
+            )
+            self.assertFalse(approved)
+            self.assertTrue(session["queue"].empty())
+        finally:
+            self.svc._drop_session(session_id)
 
     def test_agent_session_queue_is_bounded(self) -> None:
         with patch.object(self.svc, "_AGENT_QUEUE_MAXSIZE", 4):
@@ -373,6 +400,35 @@ class AgentHttpYoloPolicyTests(unittest.TestCase):
         req = self.request_model(messages=[{"role": "user", "content": "run tests"}], yolo=True)
         with patch.dict(os.environ, {"TRINAXAI_AGENT_HTTP_YOLO": "1"}):
             self.svc._authorize_http_yolo(req, self._request("127.0.0.1"))
+
+    def test_http_yolo_rejects_device_token_and_preserves_device_identity(self) -> None:
+        from fastapi import HTTPException
+
+        req = self.request_model(messages=[{"role": "user", "content": "run tests"}], yolo=True)
+        for request in (
+            self._request("127.0.0.1"),
+            self._request("127.0.0.1"),
+            self._request("127.0.0.1"),
+        ):
+            request.cookies = {}
+            request.state.trinaxai_identity = {"kind": "device", "id": "dev1", "scopes": ["agent"]}
+        header_req = self._request("127.0.0.1")
+        header_req.headers = {"X-TrinaxAI-Device-Token": "txd_abc_token"}
+        header_req.cookies = {}
+        header_req.state.trinaxai_identity = {"kind": "device", "id": "dev1", "scopes": ["agent"]}
+        cookie_req = self._request("127.0.0.1")
+        cookie_req.cookies = {"trinaxai-device-token": "txd_abc_token"}
+        cookie_req.state.trinaxai_identity = {"kind": "device", "id": "dev2", "scopes": ["agent"]}
+        identity_req = self._request("127.0.0.1")
+        identity_req.cookies = {}
+        identity_req.state.trinaxai_identity = {"kind": "device", "id": "dev3", "scopes": ["agent"]}
+        with patch.dict(os.environ, {"TRINAXAI_AGENT_HTTP_YOLO": "1"}):
+            for candidate in (header_req, cookie_req, identity_req):
+                before = dict(candidate.state.trinaxai_identity)
+                with self.assertRaises(HTTPException) as raised:
+                    self.svc._authorize_http_yolo(req, candidate)
+                self.assertEqual(raised.exception.status_code, 403)
+                self.assertEqual(candidate.state.trinaxai_identity, before)
 
     def test_agent_endpoint_rejects_yolo_before_starting_model(self) -> None:
         from app.main import app

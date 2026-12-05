@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import http.client
 import ipaddress
+import json
 import logging
 import re
 import socket
@@ -19,7 +20,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlparse, urlsplit
 
 import httpx
 from defusedxml import ElementTree as ET
@@ -94,6 +95,12 @@ _PAGE_HEADERS = {
     "Accept-Encoding": "identity",
     "Connection": "close",
     "User-Agent": "Mozilla/5.0 (compatible; TrinaxAI/1.0; safe research reader)",
+}
+_SEARXNG_HEADERS = {
+    "Accept": "application/json",
+    "Accept-Encoding": "identity",
+    "Connection": "close",
+    "User-Agent": "Mozilla/5.0 (compatible; TrinaxAI/1.0; local web search)",
 }
 
 _WEB_INTENT_PATTERNS = (
@@ -292,8 +299,8 @@ def _validated_target(url: str) -> tuple[str, str, int, str, list[str]]:
     return scheme, hostname, port, path, addresses
 
 
-def _validated_provider_url(url: str) -> str:
-    """Validate a configured search-provider endpoint before making a request.
+def _validated_provider_target(url: str) -> tuple[str, str, int, str, list[str]]:
+    """Validate a configured search-provider endpoint and return pinned targets.
 
     SearXNG's documented local endpoint is the sole private-target exception;
     general result-page reads continue to use ``_validated_target``.
@@ -334,11 +341,17 @@ def _validated_provider_url(url: str) -> str:
         # so a later DNS lookup cannot turn this provider request into SSRF.
         if any(not _is_loopback_address(address) for address in addresses):
             raise PageFetchError("local/private provider targets are blocked")
-        hostname = addresses[0]
     elif any(not _is_public_address(address) for address in addresses):
         raise PageFetchError("local/private provider targets are blocked")
     path = parsed.path.rstrip("/")
-    return f"{scheme}://{_host_header(hostname, port, scheme)}{path}"
+    return scheme, hostname, port, path, addresses
+
+
+def _validated_provider_url(url: str) -> str:
+    """Validate a configured search-provider endpoint before making a request."""
+    scheme, hostname, port, path, addresses = _validated_provider_target(url)
+    display_host = addresses[0] if _is_loopback_hostname(hostname) else hostname
+    return f"{scheme}://{_host_header(display_host, port, scheme)}{path}"
 
 
 def _host_header(hostname: str, port: int, scheme: str) -> str:
@@ -354,6 +367,8 @@ def _open_pinned_response(
     path: str,
     addresses: list[str],
     deadline: float,
+    *,
+    headers: dict[str, str] | None = None,
 ) -> tuple[http.client.HTTPResponse, socket.socket]:
     """Connect to a prevalidated address and return a started HTTP response."""
     last_error: BaseException | None = None
@@ -376,7 +391,7 @@ def _open_pinned_response(
             if remaining <= 0:
                 raise PageFetchError("page fetch timed out")
             connection.settimeout(max(0.1, remaining))
-            request_headers = {**_PAGE_HEADERS, "Host": _host_header(hostname, port, scheme)}
+            request_headers = {**(headers or _PAGE_HEADERS), "Host": _host_header(hostname, port, scheme)}
             request = [f"GET {path} HTTP/1.1", *(f"{key}: {value}" for key, value in request_headers.items())]
             connection.sendall(("\r\n".join(request) + "\r\n\r\n").encode("ascii"))
             response = http.client.HTTPResponse(connection)
@@ -722,21 +737,42 @@ def _search_searxng(query: str, limit: int) -> list[dict[str, str]]:
     if not config.WEB_SEARCH_SEARXNG_URL:
         raise WebSearchError("SearXNG requires TRINAXAI_SEARXNG_URL.")
     try:
-        base_url = _validated_provider_url(config.WEB_SEARCH_SEARXNG_URL)
+        scheme, hostname, port, base_path, addresses = _validated_provider_target(config.WEB_SEARCH_SEARXNG_URL)
     except PageFetchError as exc:
         raise WebSearchError("SearXNG URL is invalid or not public.") from exc
-    response = httpx.get(
-        f"{base_url}/search",
-        params={"q": query, "format": "json", "safesearch": 1},
-        headers={"Accept": "application/json"},
-        timeout=config.WEB_SEARCH_TIMEOUT,
-        follow_redirects=False,
-    )
-    if 300 <= response.status_code < 400:
-        raise WebSearchError("SearXNG returned an unexpected redirect.")
-    response.raise_for_status()
+    search_path = f"{base_path}/search?{urlencode({'q': query, 'format': 'json', 'safesearch': 1})}"
+    deadline = time.monotonic() + max(0.5, float(config.WEB_SEARCH_TIMEOUT))
+    response: http.client.HTTPResponse | None = None
+    connection: socket.socket | None = None
+    try:
+        response, connection = _open_pinned_response(
+            scheme,
+            hostname,
+            port,
+            search_path,
+            addresses,
+            deadline,
+            headers=_SEARXNG_HEADERS,
+        )
+        if 300 <= response.status < 400:
+            raise WebSearchError("SearXNG returned an unexpected redirect.")
+        if response.status < 200 or response.status >= 300:
+            raise WebSearchError(f"SearXNG returned HTTP {response.status}.")
+        body = _read_limited_body(response, connection, _PAGE_FETCH_MAX_BYTES, deadline)
+    except WebSearchError:
+        raise
+    except (PageFetchError, OSError, ssl.SSLError, http.client.HTTPException) as exc:
+        raise WebSearchError(f"SearXNG request failed: {exc}") from exc
+    finally:
+        if response is not None:
+            response.close()
+        if connection is not None:
+            connection.close()
+    payload = json.loads(body.decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise WebSearchError("SearXNG returned an invalid JSON payload.")
     results = []
-    for row in response.json().get("results") or []:
+    for row in payload.get("results") or []:
         result = _safe_result(row.get("title"), row.get("url"), row.get("content"))
         if result:
             results.append(result)

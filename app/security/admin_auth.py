@@ -152,7 +152,7 @@ def proxy_secret_file() -> Path:
 def _load_proxy_secret() -> bytes:
     """Load the gateway-only HMAC key, creating a mode-0600 key if needed."""
     global _PROXY_SECRET
-    if _PROXY_SECRET is not None:
+    if _PROXY_SECRET:
         return _PROXY_SECRET
 
     configured = os.getenv("TRINAXAI_PROXY_SECRET", "").strip()
@@ -166,8 +166,7 @@ def _load_proxy_secret() -> bytes:
     except FileNotFoundError:
         value = ""
     except OSError:
-        _PROXY_SECRET = b""
-        return _PROXY_SECRET
+        return b""
     if value:
         try:
             os.chmod(path, 0o600)
@@ -191,7 +190,9 @@ def _load_proxy_secret() -> bytes:
             value = ""
     except OSError:
         value = ""
-    _PROXY_SECRET = value.encode("utf-8") if value else b""
+    if not value:
+        return b""
+    _PROXY_SECRET = value.encode("utf-8")
     return _PROXY_SECRET
 
 
@@ -431,12 +432,10 @@ def authorize_scope(
         if device is not None:
             request.state.trinaxai_identity = {"kind": "device", **device}
             return
-        # A device token without the requested web scope must not gain access.
-        if required_scope != "web":
-            raise HTTPException(
-                status_code=403,
-                detail=f"Device credential does not grant the {required_scope} scope.",
-            )
+        raise HTTPException(
+            status_code=403,
+            detail=f"Device credential does not grant the {required_scope} scope.",
+        )
     if allow_local and _is_local_client(client_ip):
         request.state.trinaxai_identity = {"kind": "local", "scopes": ["*"]}
         return

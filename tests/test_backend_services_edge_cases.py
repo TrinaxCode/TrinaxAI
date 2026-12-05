@@ -1434,3 +1434,43 @@ async def test_document_extract_rejects_unreadable_text(monkeypatch) -> None:
     with pytest.raises(HTTPException, match="No readable text"):
         await document_service.document_extract(_request(), upload)
     assert upload.closed
+
+
+def test_runtime_engine_bounds_llm_cache_and_honors_inference_lock_env(monkeypatch, tmp_path: Path) -> None:
+    from app.services import runtime_engine, shared_runtime
+
+    created: list[str] = []
+    monkeypatch.setattr(
+        shared_runtime.config,
+        "make_llm",
+        lambda **kwargs: created.append(kwargs["model"]) or f"llm:{kwargs['model']}",
+    )
+    shared_runtime.state.llm_cache.clear()
+    try:
+        for index in range(runtime_engine._LLM_CACHE_MAX_ENTRIES):
+            assert runtime_engine.get_llm(f"model-{index}") == f"llm:model-{index}"
+        # Touch model-0 so model-1 becomes the least recently used entry.
+        assert runtime_engine.get_llm("model-0") == "llm:model-0"
+        assert runtime_engine.get_llm("model-extra") == "llm:model-extra"
+        assert len(shared_runtime.state.llm_cache) == runtime_engine._LLM_CACHE_MAX_ENTRIES
+        cached_models = {key[0] for key in shared_runtime.state.llm_cache}
+        assert "model-0" in cached_models
+        assert "model-extra" in cached_models
+        assert "model-1" not in cached_models
+    finally:
+        shared_runtime.state.llm_cache.clear()
+
+    recorded_paths: list[str] = []
+    monkeypatch.setattr(
+        shared_runtime,
+        "exclusive_process_lock",
+        lambda path, **_kwargs: recorded_paths.append(str(path)) or path,
+    )
+    custom_lock = str(tmp_path / "custom.inference.lock")
+    monkeypatch.setenv("TRINAXAI_INFERENCE_LOCK_FILE", custom_lock)
+    runtime_engine._inference_process_lock()
+    assert recorded_paths[-1] == custom_lock
+
+    monkeypatch.delenv("TRINAXAI_INFERENCE_LOCK_FILE", raising=False)
+    runtime_engine._inference_process_lock()
+    assert recorded_paths[-1] == str(Path(shared_runtime.config.PERSIST_DIR) / ".inference.lock")

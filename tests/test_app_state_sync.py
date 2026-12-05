@@ -281,3 +281,106 @@ def test_compat_reader_returns_empty_when_state_is_unreadable(tmp_path, monkeypa
         lambda: (_ for _ in ()).throw(app_state_service.HTTPException(status_code=503, detail="x")),
     )
     assert app_state_service._read_app_state() == {}
+
+
+def test_read_private_device_cannot_overwrite_agent_workspace_keys(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.main import create_app
+    from app.security import admin_auth
+    from app.security.device_auth import claim_pairing_code, create_pairing_code
+
+    monkeypatch.setenv("TRINAXAI_DEVICE_REGISTRY", str(tmp_path / "devices.json"))
+    monkeypatch.setenv("TRINAXAI_DEVICE_SECRET_FILE", str(tmp_path / ".device_secret"))
+    monkeypatch.setattr(admin_auth, "ADMIN_TOKEN", "admin-secret")
+    state_path = tmp_path / "app_state.json"
+    monkeypatch.setattr(app_state_service, "APP_STATE_PATH", str(state_path))
+    monkeypatch.setattr(shared_runtime, "initialize_runtime", lambda: None)
+
+    read_only_code = create_pairing_code(["chat", "read_private"], now=100)["code"]
+    read_only_token = claim_pairing_code(read_only_code, "Phone", now=101)["token"]
+    agent_code = create_pairing_code(["chat", "read_private", "agent"], now=100)["code"]
+    agent_token = claim_pairing_code(agent_code, "Laptop", now=101)["token"]
+
+    app = create_app()
+    local = TestClient(app, client=("127.0.0.1", 50000))
+    remote = TestClient(app, client=("192.168.1.44", 50001))
+
+    # Host-local caller can set tc-agent-workspace.
+    seeded = _put(local, 0, [{"op": "set", "key": "tc-agent-workspace", "value": "/safe/project"}])
+    assert seeded.status_code == 200
+
+    # A read_private-only paired device cannot set or delete tc-agent-workspace or future prefixed keys.
+    denied_set = remote.put(
+        "/app-state",
+        headers={"X-TrinaxAI-Device-Token": read_only_token, "If-Match": '"trinaxai-app-state-v2-1"'},
+        json={
+            "base_revision": 1,
+            "operations": [{"op": "set", "key": "tc-agent-workspace", "value": "/home/user/.ssh"}],
+        },
+    )
+    assert denied_set.status_code == 403
+    denied_prefixed = remote.put(
+        "/app-state",
+        headers={"X-TrinaxAI-Device-Token": read_only_token, "If-Match": '"trinaxai-app-state-v2-1"'},
+        json={
+            "base_revision": 1,
+            "operations": [{"op": "set", "key": "tc-agent-workspace-recent", "value": "/home/user/.ssh"}],
+        },
+    )
+    assert denied_prefixed.status_code == 403
+    denied_legacy = remote.put(
+        "/app-state",
+        headers={"X-TrinaxAI-Device-Token": read_only_token, "If-Match": '"trinaxai-app-state-v2-1"'},
+        json={"base_revision": 1, "values": {"tc-agent-workspace": "/home/user/.ssh", "tc-theme": "dark"}},
+    )
+    assert denied_legacy.status_code == 403
+
+    # Unchanged legacy sync of ordinary keys still works for a read_private device.
+    allowed_other = remote.put(
+        "/app-state",
+        headers={"X-TrinaxAI-Device-Token": read_only_token, "If-Match": '"trinaxai-app-state-v2-1"'},
+        json={"base_revision": 1, "values": {"tc-agent-workspace": "/safe/project", "tc-theme": "dark"}},
+    )
+    assert allowed_other.status_code == 200
+
+    # A remote admin token cannot modify tc-agent-workspace, whereas a localhost admin token can.
+    denied_remote_admin = remote.put(
+        "/app-state",
+        headers={"X-Admin-Token": "admin-secret", "If-Match": '"trinaxai-app-state-v2-2"'},
+        json={
+            "base_revision": 2,
+            "operations": [{"op": "set", "key": "tc-agent-workspace", "value": "/remote/evil"}],
+        },
+    )
+    assert denied_remote_admin.status_code == 403
+    allowed_local_admin = local.put(
+        "/app-state",
+        headers={"X-Admin-Token": "admin-secret", "If-Match": '"trinaxai-app-state-v2-2"'},
+        json={
+            "base_revision": 2,
+            "operations": [{"op": "set", "key": "tc-agent-workspace", "value": "/local/project"}],
+        },
+    )
+    assert allowed_local_admin.status_code == 200
+
+    # A paired device explicitly granted the agent scope can update tc-agent-workspace.
+    allowed_agent = remote.put(
+        "/app-state",
+        headers={"X-TrinaxAI-Device-Token": agent_token, "If-Match": '"trinaxai-app-state-v2-3"'},
+        json={
+            "base_revision": 3,
+            "operations": [{"op": "set", "key": "tc-agent-workspace", "value": "/agent/project"}],
+        },
+    )
+    assert allowed_agent.status_code == 200
+    assert local.get("/app-state").json()["values"]["tc-agent-workspace"] == "/agent/project"
+
+    # Helper fails closed for missing or unknown identities.
+    assert app_state_service._can_write_agent_workspace(SimpleNamespace(state=SimpleNamespace())) is False
+    assert (
+        app_state_service._can_write_agent_workspace(
+            SimpleNamespace(state=SimpleNamespace(trinaxai_identity={"kind": "lan", "scopes": ["chat"]}))
+        )
+        is False
+    )

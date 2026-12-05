@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from contextlib import asynccontextmanager
 from typing import Callable
@@ -371,11 +372,49 @@ async def _acquire_model_slot_async() -> None:
 async def _async_inference_process_lock():
     """Acquire the shared process lock without blocking the event loop."""
     lock = service._inference_process_lock()
-    await service.run_in_threadpool(lock.__enter__)
+    state_lock = threading.Lock()
+    cancelled = False
+    acquired = False
+    released = False
+
+    def _release_once() -> None:
+        nonlocal released
+        with state_lock:
+            if released:
+                return
+            released = True
+        lock.__exit__(None, None, None)
+
+    def _acquire() -> None:
+        nonlocal acquired
+        lock.__enter__()
+        with state_lock:
+            acquired = True
+            should_release = cancelled
+        if should_release:
+            _release_once()
+
+    async def _release_async() -> None:
+        try:
+            await asyncio.shield(service.run_in_threadpool(_release_once))
+        except asyncio.CancelledError:
+            _release_once()
+            raise
+
+    try:
+        await service.run_in_threadpool(_acquire)
+    except BaseException:
+        with state_lock:
+            cancelled = True
+            should_release = acquired and not released
+        if should_release:
+            await _release_async()
+        raise
+
     try:
         yield
     finally:
-        await service.run_in_threadpool(lock.__exit__, None, None, None)
+        await _release_async()
 
 
 async def async_generate_stream(
@@ -407,11 +446,13 @@ async def async_generate_stream(
         thinking_parts.append(part)
 
     slot_acquired = False
+    lock_acquired = False
     language = service.request_language(request)
     try:
         await service._acquire_model_slot_async()
         slot_acquired = True
         async with service._async_inference_process_lock():
+            lock_acquired = True
             preview_retrieval_q, _ = service.prepare_query(messages)
             preview_project = service.detect_project(preview_retrieval_q)
             preview_spec = service.build_task_spec(
@@ -532,7 +573,7 @@ async def async_generate_stream(
             close = getattr(token_stream, "aclose", None)
             if close is not None:
                 await close()
-        if not completed:
+        if slot_acquired and lock_acquired and not completed:
             service._cancel_ollama_model(selected_model)
         if slot_acquired:
             service._model_slots.release()

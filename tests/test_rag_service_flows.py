@@ -1014,3 +1014,142 @@ def test_chat_disconnect_signals_worker_and_unloads_model(monkeypatch) -> None:
 
     assert observed.is_set()
     assert cancelled_models == ["test-model"]
+
+
+@pytest.mark.asyncio
+async def test_async_inference_process_lock_releases_on_cancellation_during_acquire(monkeypatch) -> None:
+    entered = threading.Event()
+    allow_enter = threading.Event()
+    exited = threading.Event()
+    exit_count = 0
+
+    class BlockingLock:
+        def __enter__(self):
+            entered.set()
+            allow_enter.wait(2)
+            return self
+
+        def __exit__(self, *_args):
+            nonlocal exit_count
+            exit_count += 1
+            exited.set()
+
+    monkeypatch.setattr(rag_service, "_inference_process_lock", lambda: BlockingLock())
+
+    async def runner():
+        async with rag_service._async_inference_process_lock():
+            return "acquired"
+
+    task = asyncio.create_task(runner())
+    await asyncio.to_thread(entered.wait, 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    allow_enter.set()
+    assert await asyncio.to_thread(exited.wait, 2)
+    assert exit_count == 1
+
+
+@pytest.mark.asyncio
+async def test_async_inference_process_lock_handles_post_acquire_and_release_cancellation(monkeypatch) -> None:
+    exit_count = 0
+
+    class CountingLock:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            nonlocal exit_count
+            exit_count += 1
+
+    monkeypatch.setattr(rag_service, "_inference_process_lock", lambda: CountingLock())
+
+    # Simulate cancellation arriving right after _acquire completes, and a second
+    # cancellation while awaiting release in the threadpool.
+    async def cancelling_threadpool(fn, *args):
+        fn(*args)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(rag_service, "run_in_threadpool", cancelling_threadpool)
+    with pytest.raises(asyncio.CancelledError):
+        async with rag_service._async_inference_process_lock():
+            pass
+    assert exit_count == 1
+
+    # Also test cancellation while awaiting shielded release in finally: fallback runs once.
+    exit_count = 0
+    release_started = asyncio.Event()
+    allow_release = threading.Event()
+
+    async def slow_release_threadpool(fn, *args):
+        if fn.__name__ == "_release_once":
+            release_started.set()
+            await asyncio.to_thread(allow_release.wait, 2)
+            fn(*args)
+            return
+        fn(*args)
+
+    monkeypatch.setattr(rag_service, "run_in_threadpool", slow_release_threadpool)
+
+    async def run_and_exit():
+        async with rag_service._async_inference_process_lock():
+            pass
+
+    task = asyncio.create_task(run_and_exit())
+    await asyncio.wait_for(release_started.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    allow_release.set()
+    await asyncio.sleep(0.05)
+    assert exit_count == 1
+
+
+@pytest.mark.asyncio
+async def test_queued_stream_disconnect_does_not_evict_active_ollama_model(monkeypatch) -> None:
+    cancelled_models: list[str | None] = []
+    released = False
+
+    class FakeSlots:
+        def release(self) -> None:
+            nonlocal released
+            released = True
+
+    async def cancel_waiting_for_slot() -> None:
+        raise asyncio.CancelledError("queued client disconnected")
+
+    monkeypatch.setattr(rag_service, "_model_slots", FakeSlots())
+    monkeypatch.setattr(rag_service, "_acquire_model_slot_async", cancel_waiting_for_slot)
+    monkeypatch.setattr(rag_service, "_cancel_ollama_model", cancelled_models.append)
+
+    with pytest.raises(asyncio.CancelledError):
+        async for _event in rag_service.async_generate_stream(
+            [{"role": "user", "content": "hello"}],
+            model="active-model",
+        ):
+            pass
+
+    assert cancelled_models == []
+    assert released is False
+
+    # If the slot was acquired but the client disconnects while waiting for the
+    # inter-process lock, the slot is released without evicting another process's model.
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def cancel_waiting_for_lock():
+        raise asyncio.CancelledError("disconnected waiting for process lock")
+        yield
+
+    monkeypatch.setattr(rag_service, "_acquire_model_slot_async", lambda: asyncio.sleep(0))
+    monkeypatch.setattr(rag_service, "_async_inference_process_lock", cancel_waiting_for_lock)
+
+    with pytest.raises(asyncio.CancelledError):
+        async for _event in rag_service.async_generate_stream(
+            [{"role": "user", "content": "hello"}],
+            model="active-model",
+        ):
+            pass
+
+    assert cancelled_models == []
+    assert released is True
