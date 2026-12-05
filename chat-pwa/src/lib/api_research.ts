@@ -95,9 +95,8 @@ export async function runResearch(
     keep_alive: keepAlive,
     aggressive_quant: aggressiveQuantizationEnabled(),
     // A quick web lookup reasons only on an explicit choice: reasoning can use up the synthesis budget.
-    think: opts.webSearch && opts.depth === 1
-      ? opts.thinking !== false && thinkingModeChosen()
-      : opts.thinking ?? thinkingModeEnabled(),
+    think: opts.thinking
+      ?? (opts.webSearch && opts.depth === 1 ? thinkingModeChosen() : thinkingModeEnabled()),
   };
   const timeoutSignal = AbortSignal.timeout(15 * 60_000);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;

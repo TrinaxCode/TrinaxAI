@@ -294,7 +294,7 @@ def _bing_rss_terms(value: str) -> set[str]:
             for idx in range(len(raw) - 1):
                 terms.add(raw[idx : idx + 2])
             continue
-        if raw in _BING_RSS_NON_TOPIC_WORDS or raw.removesuffix("s") in _BING_RSS_NON_TOPIC_WORDS:
+        if {raw, raw.removesuffix("s"), raw.removesuffix("es")} & _BING_RSS_NON_TOPIC_WORDS:
             continue
         terms.add(_normalize_bing_rss_token(raw))
     return terms

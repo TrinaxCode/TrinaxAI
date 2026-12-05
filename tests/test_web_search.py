@@ -901,3 +901,7 @@ def test_bing_rss_ignores_client_date_source_and_recency_framing_words(monkeypat
 def test_bing_rss_matches_singular_and_plural_forms(query, title) -> None:
     result = {"title": title, "snippet": "", "url": "https://example.org/page"}
     assert web._filter_bing_rss_results([result], query) == [result]
+
+
+def test_bing_rss_ignores_es_plurals_of_framing_words() -> None:
+    assert web._bing_rss_terms("fuentes oficiales actuales python") == {"python"}
