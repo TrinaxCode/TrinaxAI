@@ -54,5 +54,6 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
         pass  # Likely already exists; ignore.
 
     ui.success(f"Copied {copied} note(s) from '{vault_path}' into collection '{collection}' (skipped: {skipped}).")
-    ui.info(f"Run `trinaxai index --folder {dest}` to build the index.")
+    # Without --collection the notes would be indexed into "default"; quote the path, it may hold spaces.
+    ui.info(f'Run `trinaxai index --folder "{dest}" --collection {collection}` to build the index.')
     return 0

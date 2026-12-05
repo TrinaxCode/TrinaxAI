@@ -34,6 +34,10 @@ def _pairing_url(api_base: str, code: str, explicit: str | None) -> str:
 
 def run(args: Any, client: Any, ui: Any, _config: Any) -> int:
     action = getattr(args, "pair_command", None) or "start"
+    if action in ("set", "revoke") and not str(args.device_id).strip():
+        # A blank id reaches the device collection route and the CLI would report success.
+        ui.error("A device id is required. Run 'trinaxai pair list' to see them.")
+        return 2
     try:
         if action == "start":
             scopes = _parse_scopes(getattr(args, "scopes", ""))

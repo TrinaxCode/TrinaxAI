@@ -571,8 +571,12 @@ def translate(message: Any, lang: str = "en") -> Any:
             r"Se copiaron \1 nota(s) de '\2' a la colección '\3' (omitidas: \4).",
         ),
         (
-            r"^Run `trinaxai index --folder (.+)` to build the index\.$",
-            r"Ejecuta `trinaxai index --folder \1` para construir el índice.",
+            r"^Run `trinaxai index (.+)` to build the index\.$",
+            r"Ejecuta `trinaxai index \1` para construir el índice.",
+        ),
+        (
+            r"^A device id is required\. Run 'trinaxai pair list' to see them\.$",
+            r"Falta el id del dispositivo. Ejecuta 'trinaxai pair list' para verlos.",
         ),
         (r"^No options available for (.+)\.$", r"No hay opciones disponibles para \1."),
         (r"^Invalid selection: (.+)$", r"Selección inválida: \1"),
