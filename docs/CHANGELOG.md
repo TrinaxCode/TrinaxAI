@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/TrinaxCode/TrinaxAI"><img src="https://img.shields.io/github/stars/TrinaxCode/TrinaxAI?style=flat&amp;label=%E2%98%85&amp;color=006bbd" alt="GitHub stars"></a>
-  <a href="https://github.com/TrinaxCode/TrinaxAI/releases/tag/v1.3.0"><img src="https://img.shields.io/badge/version-1.3.0-006bbd" alt="Stable release: 1.3.0"></a>
+  <a href="https://github.com/TrinaxCode/TrinaxAI/releases/tag/v1.5.2"><img src="https://img.shields.io/badge/version-1.5.2-006bbd" alt="Stable release: 1.5.2"></a>
   <a href="https://github.com/TrinaxCode/TrinaxAI/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/TrinaxCode/TrinaxAI/ci.yml?branch=main&amp;label=CI" alt="CI status"></a>
   <a href="https://github.com/TrinaxCode/TrinaxAI/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-006bbd" alt="License: AGPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-4493F8?style=flat-square" alt="Supported platforms: macOS, Windows, and Linux">
@@ -17,6 +17,22 @@ All notable changes to TrinaxAI are documented here. This project follows the
 [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
+
+## [1.5.2] — 2026-12-05
+
+### Fixed
+
+- **Web search**: the search query no longer carries unrelated chat history in the PWA or the CLI; follow-ups that point back (pronouns, "what about…") still use the previous turn. `trinaxai chat --prompt "/web …"` no longer searches the literal command.
+- **Research (web and local)**: the PWA, the CLI and the API answer without model thinking unless you chose it (the thinking setting, `--thinking`, `/thinking`, or `think: true`). On a CPU, thinking used the whole output budget, took several minutes and returned only raw excerpts. A reasoned synthesis that comes back empty is retried without thinking, and the fallback search provider no longer presents unrelated pages as sources.
+- **Web search failures**: the answer now says in plain language, in English or Spanish, that web search is unavailable instead of printing internal tool-status text.
+- **Voice**: macOS speech uses the system `say` command and returns real audio; empty audio is reported as an error; on Linux the server waits until the speech file is complete before sending it.
+- **CLI**: the `trinaxai obsidian` hint indexes into the imported collection; `trinaxai pair set ""` and `trinaxai pair revoke ""` no longer report success.
+
+### Known limitations
+
+- Quick web lookups on small models can state outdated or wrong facts. Check the cited sources.
+- When local speech is unavailable, direct API callers receive HTTP 501 with a generic "format is not supported" message. The PWA shows its own voice notice.
+- These fixes were not tested on Windows.
 
 ## [1.5.1] — 2026-12-04
 
