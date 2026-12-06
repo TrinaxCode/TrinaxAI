@@ -566,7 +566,7 @@ def _run_web_or_research(
                 web_search=web_search,
                 search_query=search_query,
                 context=context,
-                thinking=thinking if thinking is not None else not (web_search and depth == 1),
+                thinking=bool(thinking),
             )
             if result_meta is not None:
                 result_meta.update(
@@ -745,7 +745,7 @@ def _dispatch_turn(
     state: ChatState,
     session: Session,
     user_message: dict[str, Any] | None = None,
-    web_thinking: bool | None = None,
+    research_thinking: bool | None = None,
 ) -> None:
     """Execute one user turn in the mode chosen by the router."""
     from trinaxai_cli.router import mode_label
@@ -782,7 +782,7 @@ def _dispatch_turn(
             mode=mode,
             web_search=route.web_search,
             depth=route.depth,
-            thinking=web_thinking if route.web_search and route.depth == 1 else state.thinking,
+            thinking=research_thinking,
             result_meta=research_meta,
         )
         if answer:
@@ -928,7 +928,7 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
                         config,
                         state,
                         session,
-                        web_thinking=getattr(args, "thinking", None),
+                        research_thinking=getattr(args, "thinking", None),
                     )
             except Exception as exc:  # noqa: BLE001
                 ui.failure("Chat", exc)
@@ -938,7 +938,7 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
         _welcome(ui, session_name, state)
         try:
             # Quick web lookups reason only when the user chose it; the configured default is on.
-            web_thinking = getattr(args, "thinking", None)
+            research_thinking = getattr(args, "thinking", None)
             while True:
                 try:
                     user = (
@@ -964,7 +964,7 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
                     command = user.split(maxsplit=1)[0].lower()
                     handled, exit_code = _handle_slash(user, messages, client, ui, config, state)
                     if command in {"/thinking", "/think"}:
-                        web_thinking = state.thinking
+                        research_thinking = state.thinking
                     if exit_code is not None:
                         ui.info("bye.")
                         return exit_code
@@ -983,7 +983,7 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
                     config,
                     state,
                     session,
-                    web_thinking=web_thinking,
+                    research_thinking=research_thinking,
                 )
         finally:
             ui.reset_title()

@@ -194,11 +194,12 @@ def test_web_query_retains_dependent_topic(current) -> None:
         (True, 1, None, False),
         (True, 1, True, True),
         (True, 1, False, False),
-        (True, 2, None, True),
-        (False, 1, None, True),
+        (True, 2, None, False),
+        (False, 1, None, False),
+        (False, 2, True, True),
     ],
 )
-def test_web_research_thinking_policy(web, depth, thinking, expected) -> None:
+def test_research_thinking_policy(web, depth, thinking, expected) -> None:
     client = MagicMock()
     client.research.return_value = {"answer": "Verified"}
     kwargs = {} if thinking is None else {"thinking": thinking}
@@ -497,13 +498,13 @@ def test_prompt_web_strips_slash_and_honors_explicit_thinking(monkeypatch, think
 
 
 @pytest.mark.parametrize("command,expected", [("/thinking on", True), ("/think off", False)])
-def test_repl_thinking_command_applies_to_quick_web_lookups(monkeypatch, command, expected) -> None:
+def test_repl_thinking_command_applies_to_research(monkeypatch, command, expected) -> None:
     ui = _ui()
     ui.chat_prompt.side_effect = [command, "latest stable Python release", "/exit"]
     choices: list[bool | None] = []
     monkeypatch.setattr(chat, "Session", lambda _name: MagicMock())
     monkeypatch.setattr(chat, "_welcome", lambda *_args: None)
-    monkeypatch.setattr(chat, "_dispatch_turn", lambda *_args, **kwargs: choices.append(kwargs["web_thinking"]))
+    monkeypatch.setattr(chat, "_dispatch_turn", lambda *_args, **kwargs: choices.append(kwargs["research_thinking"]))
 
     config = SimpleNamespace(thinking_enabled=True)
     result = chat.run(SimpleNamespace(prompt=None, invocation_cwd="."), MagicMock(), ui, config)

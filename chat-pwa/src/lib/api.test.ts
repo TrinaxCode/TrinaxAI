@@ -236,7 +236,7 @@ describe('api helpers', () => {
   });
 
   it.each([
-    [null, true, 1, false], ['0', true, 1, false], ['1', true, 1, true], [null, true, 2, true], [null, false, 1, true],
+    [null, true, 1, false], ['0', true, 1, false], ['1', true, 1, true], [null, true, 2, false], [null, false, 1, false], ['1', false, 2, true],
   ] as const)('sets research thinking for stored=%s web=%s depth=%s', async (stored, webSearch, depth, think) => {
     if (stored === null) localStorage.removeItem('tc-thinking-mode');
     else localStorage.setItem('tc-thinking-mode', stored);

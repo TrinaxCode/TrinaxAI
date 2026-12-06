@@ -9,7 +9,7 @@ import {
 } from './api_models';
 import { detectTurnLanguage } from './api_prompts';
 import { parseRagSseLine, readStreamLines } from './api_streams';
-import { THINKING_MODE_KEY, thinkingModeEnabled } from './api_types';
+import { THINKING_MODE_KEY } from './api_types';
 import type { ChatMessage, Source, StreamMeta } from './api_types';
 
 // The thinking setting defaults to on, so only a stored '1' means the user chose it.
@@ -95,8 +95,7 @@ export async function runResearch(
     keep_alive: keepAlive,
     aggressive_quant: aggressiveQuantizationEnabled(),
     // A quick web lookup reasons only on an explicit choice: reasoning can use up the synthesis budget.
-    think: opts.thinking
-      ?? (opts.webSearch && opts.depth === 1 ? thinkingModeChosen() : thinkingModeEnabled()),
+    think: opts.thinking ?? thinkingModeChosen(),
   };
   const timeoutSignal = AbortSignal.timeout(15 * 60_000);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
