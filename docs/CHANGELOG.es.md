@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/TrinaxCode/TrinaxAI"><img src="https://img.shields.io/github/stars/TrinaxCode/TrinaxAI?style=flat&amp;label=%E2%98%85&amp;color=006bbd" alt="GitHub stars"></a>
-  <a href="https://github.com/TrinaxCode/TrinaxAI/releases/tag/v1.3.0"><img src="https://img.shields.io/badge/version-1.3.0-006bbd" alt="Release estable: 1.3.0"></a>
+  <a href="https://github.com/TrinaxCode/TrinaxAI/releases/tag/v1.5.2"><img src="https://img.shields.io/badge/version-1.5.2-006bbd" alt="Release estable: 1.5.2"></a>
   <a href="https://github.com/TrinaxCode/TrinaxAI/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/TrinaxCode/TrinaxAI/ci.yml?branch=main&amp;label=CI" alt="CI status"></a>
   <a href="https://github.com/TrinaxCode/TrinaxAI/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-006bbd" alt="License: AGPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-4493F8?style=flat-square" alt="Supported platforms: macOS, Windows, and Linux">
@@ -17,6 +17,22 @@ Todos los cambios importantes de TrinaxAI se documentan aquí. El proyecto sigue
 el formato de [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Sin publicar]
+
+## [1.5.2] — 2026-12-05
+
+### Corregido
+
+- **Búsqueda web**: la consulta ya no arrastra historial de chat sin relación, ni en la PWA ni en la CLI; las preguntas de seguimiento que remiten a lo anterior (pronombres, «¿y qué tal…?») siguen usando el turno previo. `trinaxai chat --prompt "/web …"` ya no busca el comando literal.
+- **Investigación (web y local)**: la PWA, la CLI y la API responden sin razonamiento del modelo salvo que lo elijas (el ajuste de razonamiento, `--thinking`, `/thinking` o `think: true`). En una CPU, el razonamiento gastaba todo el presupuesto de salida, tardaba varios minutos y devolvía solo extractos. Una síntesis razonada que llega vacía se reintenta sin razonar, y el proveedor de respaldo ya no presenta páginas sin relación como fuentes.
+- **Fallos de búsqueda web**: la respuesta ahora dice en lenguaje claro, en español o inglés, que la búsqueda web no está disponible, en lugar de mostrar texto interno de estado.
+- **Voz**: en macOS se usa el comando `say` del sistema y se devuelve audio real; un audio vacío se informa como error; en Linux el servidor espera a que el archivo de voz esté completo antes de enviarlo.
+- **CLI**: la sugerencia de `trinaxai obsidian` indexa en la colección importada; `trinaxai pair set ""` y `trinaxai pair revoke ""` ya no informan éxito.
+
+### Limitaciones conocidas
+
+- Las consultas web rápidas con modelos pequeños pueden afirmar datos desactualizados o incorrectos. Revisa las fuentes citadas.
+- Cuando la voz local no está disponible, quien llama a la API directamente recibe HTTP 501 con un mensaje genérico de «formato no compatible». La PWA muestra su propio aviso de voz.
+- Estas correcciones no se probaron en Windows.
 
 ## [1.5.1] — 2026-12-04
 
