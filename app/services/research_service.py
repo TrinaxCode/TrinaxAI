@@ -422,7 +422,7 @@ def _research_synthesize(
         answer = run_attempt(llm)
         if (not answer or answer.lower() == sentinel) and retry_llm_factory is not None:
             check_cancelled()
-            LOG.info("Web research synthesis returned empty with thinking enabled; retrying without thinking")
+            LOG.info("Research synthesis returned empty with thinking enabled; retrying without thinking")
             answer = run_attempt(retry_llm_factory())
         if not answer or answer.lower() == sentinel:
             fallback = _research_fallback(chunks, web_search=web_search, language=language)
@@ -526,7 +526,9 @@ def _research_sync(
         )
         num_ctx = min(config.NUM_CTX, 4096)
         num_predict = max(640 if depth >= 2 else 512, min(spec.num_predict, 768 if depth >= 2 else 512))
-    thinking = (config.TRINAXAI_THINKING_MODE and not use_web) if req.think is None else bool(req.think)
+    # Research reasons only on request: on a CPU, reasoning spends the whole output
+    # budget and the synthesis comes back empty.
+    thinking = bool(req.think)
     llm = get_llm(
         model_name,
         keep_alive=req.keep_alive,
@@ -737,7 +739,7 @@ def _research_sync(
                 thinking=False,
             )
         )
-        if use_web and thinking
+        if thinking
         else None
     )
     try:

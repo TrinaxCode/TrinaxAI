@@ -694,7 +694,7 @@ async def test_research_stream_emits_tokens_sources_metadata_and_done(monkeypatc
     assert events[-1] == "data: [DONE]\n\n"
 
 
-def test_web_research_disables_thinking_by_default_at_every_depth(monkeypatch) -> None:
+def test_research_disables_thinking_by_default_at_every_depth(monkeypatch) -> None:
     calls: list[dict] = []
     monkeypatch.setattr(research.config, "TRINAXAI_THINKING_MODE", True)
     monkeypatch.setattr(research.state, "fusion_retriever", None)
@@ -722,7 +722,7 @@ def test_web_research_disables_thinking_by_default_at_every_depth(monkeypatch) -
         research._research_sync(ResearchRequest(query="Latest Python release", web_search=True, depth=depth))
         assert [entry["thinking"] for entry in calls] == [False]
 
-    # Local (non-web) research continues to respect TRINAXAI_THINKING_MODE when think is omitted.
+    # Local research follows the same rule: reasoning spent the whole output budget and left no answer.
     calls.clear()
     monkeypatch.setattr(research.state, "fusion_retriever", object())
     monkeypatch.setattr(
@@ -733,7 +733,7 @@ def test_web_research_disables_thinking_by_default_at_every_depth(monkeypatch) -
         ],
     )
     research._research_sync(ResearchRequest(query="Local question", web_search=False, depth=2))
-    assert [entry["thinking"] for entry in calls] == [True]
+    assert [entry["thinking"] for entry in calls] == [False]
 
 
 def test_web_research_explicit_thinking_empty_synthesis_retries_once_without_thinking(monkeypatch) -> None:
@@ -783,7 +783,7 @@ def test_web_research_explicit_thinking_empty_synthesis_retries_once_without_thi
     assert [call["thinking"] for call in get_llm_calls] == [True, False]
     assert fallback_result["answer"].startswith("I could not synthesize a complete answer")
 
-    # Local (non-web) research with explicit thinking does not retry.
+    # Local research with explicit thinking retries once without it too.
     get_llm_calls.clear()
     monkeypatch.setattr(research.state, "fusion_retriever", object())
     monkeypatch.setattr(
@@ -796,7 +796,7 @@ def test_web_research_explicit_thinking_empty_synthesis_retries_once_without_thi
     local_result = research._research_sync(
         ResearchRequest(query="Local question", web_search=False, depth=1, think=True)
     )
-    assert [call["thinking"] for call in get_llm_calls] == [True]
+    assert [call["thinking"] for call in get_llm_calls] == [True, False]
     assert local_result["answer"].startswith("I could not synthesize a complete answer")
 
 

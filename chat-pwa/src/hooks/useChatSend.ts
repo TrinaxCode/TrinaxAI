@@ -2,7 +2,6 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 import {
   buildWebSearchQuery,
   runResearch,
-  thinkingModeEnabled,
   type ChatDocumentAttachment,
   type ChatEngine,
   type ChatMessage,
@@ -144,7 +143,6 @@ export function useChatSend({
         searchQuery: webPlan?.searchQuery,
         context: webPlan?.context,
         signal: controller.signal,
-        thinking: thinkingModeEnabled(),
         onToken: (token) => {
           stopActivity();
           stream.onToken(token);

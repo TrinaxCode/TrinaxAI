@@ -28,7 +28,7 @@ Si un override provoca un fallo, usa la [guía de solución de problemas y recup
 | `TRINAXAI_PYTHON` | Python actual | Ejecutable de Python usado por servicios y scripts de mantenimiento. |
 | `TRINAXAI_PROFILE` | autodetectado | Perfil: `8gb`, `16gb`, `32gb` o `64gb`. La detección CPU/RAM/GPU se guarda en `storage/hardware_profile.json`. |
 | `TRINAXAI_PERFORMANCE_MODE` | `fast` | Ajuste de ejecución: `fast`, `balanced` o `quality`. |
-| `TRINAXAI_THINKING_MODE` | `1` | Fallback del backend cuando el cliente omite `think`; `0` desactiva el razonamiento. |
+| `TRINAXAI_THINKING_MODE` | `1` | Fallback del backend cuando el cliente omite `think`; `0` desactiva el razonamiento. La investigación queda fuera: `/v1/research` razona solo si `think` es `true`. |
 | `TRINAXAI_HOST` | `127.0.0.1` en la plantilla endurecida | Dirección de escucha de la API. Mantén FastAPI detrás del gateway del mismo host; no la publiques directamente. |
 | `TRINAXAI_UNSAFE_BIND_BACKEND` | `0` | Escape explícito de alto riesgo que permite una dirección no loopback en `TRINAXAI_HOST`. Déjalo desactivado. |
 | `TRINAXAI_PORT` | `3333` | Puerto TCP de la API. |

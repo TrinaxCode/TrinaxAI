@@ -38,7 +38,7 @@ child processes and normally should not be added to `.env`.
 | `TRINAXAI_PYTHON` | current Python | Python executable used by service and maintenance scripts. |
 | `TRINAXAI_PROFILE` | auto-detected | Hardware preset: `8gb`, `16gb`, `32gb`, or `64gb`. CPU/RAM/GPU detection is persisted in `storage/hardware_profile.json`. |
 | `TRINAXAI_PERFORMANCE_MODE` | `fast` | Runtime tuning: `fast`, `balanced`, or `quality`. |
-| `TRINAXAI_THINKING_MODE` | `1` | Backend fallback for provider reasoning when a client omits the `think` field; `0` disables it. |
+| `TRINAXAI_THINKING_MODE` | `1` | Backend fallback for provider reasoning when a client omits the `think` field; `0` disables it. Research is excluded: `/v1/research` reasons only when `think` is `true`. |
 | `TRINAXAI_HOST` | `127.0.0.1` in the hardened template | API bind address. Keep FastAPI behind the same-host gateway; do not publish it directly. |
 | `TRINAXAI_UNSAFE_BIND_BACKEND` | `0` | Explicit high-risk escape hatch that lets the backend honor a non-loopback `TRINAXAI_HOST`. Leave disabled; LAN clients should enter through the authenticated gateway. |
 | `TRINAXAI_PORT` | `3333` | API TCP port. |
