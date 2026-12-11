@@ -10,7 +10,7 @@ TABLE = [
     ("16gb", "gemma4:e4b", "gemma4:e4b", "qwen3.5:2b", "qwen3-embedding:4b"),
     ("32gb", "gemma4:26b", "qwen3.8:27b", "gemma4:e4b", "qwen3-embedding:8b"),
     ("64gb", "qwen4:35b-a3b", "flint-1.1:40b-a2b", "gemma4:e4b", "qwen3-embedding:8b"),
-    ("128gb", "qwen3.5:122b-a10b", "flint-1.1:40b-a2b", "gemma4:26b", "qwen3-embedding:8b"),
+    ("128gb", "qwen3.8:27b-q8_0", "flint-1.1:40b-a2b", "gemma4:26b", "qwen3-embedding:8b"),
 ]
 
 

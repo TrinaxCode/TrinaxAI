@@ -68,9 +68,9 @@ def test_all_profile_model_roles_match_the_release_matrix(tmp_path: Path) -> Non
         "32gb": ["gemma4:26b", "qwen3.8:27b", "gemma4:26b", "gemma4:e4b", "qwen3-embedding:8b", 4096],
         "64gb": ["qwen4:35b-a3b", "flint-1.1:40b-a2b", "qwen4:35b-a3b", "gemma4:e4b", "qwen3-embedding:8b", 4096],
         "128gb": [
-            "qwen3.5:122b-a10b",
+            "qwen3.8:27b-q8_0",
             "flint-1.1:40b-a2b",
-            "qwen3.5:122b-a10b",
+            "qwen3.8:27b-q8_0",
             "gemma4:26b",
             "qwen3-embedding:8b",
             4096,
