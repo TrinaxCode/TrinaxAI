@@ -27,7 +27,13 @@ from typing import Any
 
 from trinaxai_agent import Tool, is_degraded_tool_result, tool_uses_network
 from trinaxai_agent.git_tool import LOCAL, NETWORK, READ, git_display, git_input, git_risk, parse_git_args
-from trinaxai_agent.tools import SandboxError, _resolve_in_workspace
+from trinaxai_agent.tools import (
+    NETWORK_HOST_REACH_NOTE,
+    SandboxError,
+    _resolve_in_workspace,
+    network_commands_reach_local_services,
+)
+from trinaxai_agent.web import redact_url
 from trinaxai_cli.i18n import normalize_lang, text
 
 MODE_DEFAULT = "default"
@@ -50,6 +56,10 @@ _NETWORK_NOTE = {
     "en": "This uses the network: the Agent will reach the internet.",
     "es": "Esto usa la red: el Agente accederá a internet.",
 }
+
+
+# The one argument each network tool acts on, which is what an approval must show.
+_NETWORK_PREVIEW_ARG = {"web_search": "query", "web_fetch": "url", "deep_research": "query"}
 
 
 def network_label(language: str = "en") -> str:
@@ -460,7 +470,8 @@ def tool_title(tool: Tool, args: dict[str, Any]) -> str:
             extra = f" in {args['path']}"
         if tool.name == "read_file" and (args.get("offset") or args.get("limit")):
             extra = f" [{int(args.get('offset') or 0) + 1}…]"
-        return f"{tool.name}({_clip(str(args[key]), 100)}{extra})"
+        shown = redact_url(str(args[key])) if tool.name == "web_fetch" else str(args[key])
+        return f"{tool.name}({_clip(shown, 100)}{extra})"
     if tool.name == "todo_write":
         return "todo_write()"
     parts = [f"{k}={_clip(str(v), 60)}" for k, v in args.items()]
@@ -695,10 +706,14 @@ class AgentRenderer:
             self.ui.code(git_display(args), "bash")
             if git_risk(git_input(args)) == NETWORK:
                 self.ui.say("  ⎿ " + text("perm_git_network", self.language), style="yellow")
-        elif tool.name in {"web_search", "web_fetch"}:
-            self.ui.code(str(args.get("query") or args.get("url") or ""), "text")
+        elif tool.name in _NETWORK_PREVIEW_ARG:
+            # Show exactly the argument the tool acts on, never another one the model also sent.
+            shown = str(args.get(_NETWORK_PREVIEW_ARG[tool.name]) or "")
+            self.ui.code(redact_url(shown) if tool.name == "web_fetch" else shown, "text")
         if tool_uses_network(tool, args):
             self.ui.say("  ⎿ " + network_note(self.language), style="yellow")
+            if network_commands_reach_local_services():
+                self.ui.say("  ⎿ " + NETWORK_HOST_REACH_NOTE, style="yellow")
 
     def _ask(self, tool: Tool, args: dict[str, Any]) -> bool:
         lang = self.language

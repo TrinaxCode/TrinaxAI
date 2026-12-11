@@ -285,14 +285,14 @@ def test_read_loop_reports_a_deadline_that_passes_mid_download(monkeypatch) -> N
     class Response:
         headers: dict[str, str] = {}
 
-        def read(self, _size: int) -> bytes:
+        def read1(self, _size: int) -> bytes:
             return b"x"
 
     class Conn:
         def settimeout(self, _value: float) -> None:
             pass
 
-    clock = iter([0.0, 5.0])
+    clock = iter([0.0, 0.0, 5.0])
     monkeypatch.setattr(web.time, "monotonic", lambda: next(clock))
     with pytest.raises(web.WebFetchError, match="too long to download"):
         web._read_limited(Response(), Conn(), deadline=1.0)  # type: ignore[arg-type]
@@ -406,7 +406,7 @@ def test_read_loop_stops_at_the_size_cap_without_a_content_length(monkeypatch) -
     class Endless:
         headers: dict[str, str] = {}
 
-        def read(self, size: int) -> bytes:
+        def read1(self, size: int) -> bytes:
             return b"x" * size
 
     class Conn:

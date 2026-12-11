@@ -219,9 +219,9 @@ class ToolCallBlock(Vertical):
         self.raw_result = ""
         self._diff_text = ""
         self._failed = False
-        self._header_widget = Static(self.header_text, classes="tool-header")
-        self._preview_widget = Static(self.preview_text, classes="tool-preview")
-        self._details_text = Static("", classes="tool-raw")
+        self._header_widget = Static(self.header_text, classes="tool-header", markup=False)
+        self._preview_widget = Static(self.preview_text, classes="tool-preview", markup=False)
+        self._details_text = Static("", classes="tool-raw", markup=False)
         self._collapsible = Collapsible(
             self._details_text,
             title=i18n_text("tui_tool_expand_hint", language),
@@ -273,9 +273,9 @@ class MessageBubble(Vertical):
         self._language = language
         label = i18n_text("you_label", language) if role == "user" else i18n_text("tui_assistant", language)
         label_class = "msg-role msg-role-user" if role == "user" else "msg-role msg-role-assistant"
-        self._label = Static(label, classes=label_class)
+        self._label = Static(label, classes=label_class, markup=False)
         self._body: Static | Markdown = (
-            Static(content) if role == "user" else Markdown(content or "", classes="msg-markdown")
+            Static(content, markup=False) if role == "user" else Markdown(content or "", classes="msg-markdown")
         )
 
     def compose(self) -> Any:

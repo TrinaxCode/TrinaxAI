@@ -23,7 +23,6 @@ from __future__ import annotations
 
 # ruff: noqa: F405
 import dataclasses
-import functools
 import queue
 import shlex
 import shutil
@@ -52,7 +51,14 @@ from trinaxai_agent import (  # noqa: E402
 from trinaxai_agent.engine import AgentCancelled  # noqa: E402
 from trinaxai_agent.git_tool import READ as _GIT_READ  # noqa: E402
 from trinaxai_agent.git_tool import git_input, git_risk  # noqa: E402
-from trinaxai_agent.tools import _command_sandbox_available  # noqa: E402
+from trinaxai_agent.tools import (  # noqa: E402
+    NETWORK_HOST_REACH_NOTE,
+    NETWORK_OFF_MESSAGE,
+    _command_sandbox_available,
+    network_commands_reach_local_services,
+    restrict_handler,
+)
+from trinaxai_agent.web import SEARCH_MAX_QUERY_CHARS, redact_url  # noqa: E402
 
 from .app_state_service import _read_app_state
 from .shared_runtime import (
@@ -581,6 +587,9 @@ def _approval_args(tool: Tool, args: dict) -> dict:
     shown.pop("network", None)
     if tool.name == "run_command" and tool_uses_network(tool, args):
         shown["network"] = "true"
+    shown.pop("network_warning", None)
+    if tool_uses_network(tool, args) and network_commands_reach_local_services():
+        shown["network_warning"] = NETWORK_HOST_REACH_NOTE
     return shown
 
 
@@ -589,6 +598,10 @@ def _wait_for_approval(session: dict, tool: Tool, args: dict) -> bool:
         len(_arg_text(args[key])) > _SAFE_COMMAND_MAX_CHARS for key in _SAFE_COMMAND_KEYS if key in args
     ):
         LOG.warning("Refused HTTP approval for oversized %s payload", tool.name)
+        return False
+    # An approver must be able to read the whole query: nothing is elided, so a long one is refused.
+    if tool.name in {"web_search", "deep_research"} and len(_arg_text(args.get("query", ""))) > SEARCH_MAX_QUERY_CHARS:
+        LOG.warning("Refused HTTP approval for oversized %s query", tool.name)
         return False
     approval_id = uuid.uuid4().hex
     event = threading.Event()
@@ -627,6 +640,8 @@ def _safe_args(args: dict) -> dict:
     out: dict = {}
     for key, value in args.items():
         text = _arg_text(value)
+        if key == "url":
+            text = redact_url(text)
         if key in _SAFE_COMMAND_KEYS:
             if len(text) <= _SAFE_COMMAND_MAX_CHARS:
                 out[key] = text
@@ -777,6 +792,10 @@ def _deep_research(_workspace_root, query: str = "", **_kwargs) -> str:
     q = (query or "").strip()
     if not q:
         return format_tool_failure("deep_research", "The query must not be empty.", external=True)
+    if network_mode() == "off":
+        return format_tool_failure("deep_research", NETWORK_OFF_MESSAGE, external=True)
+    if len(query or "") > SEARCH_MAX_QUERY_CHARS:
+        return format_tool_failure("deep_research", "The query is too long; shorten it.", external=True)
     result = _research_sync(
         ResearchRequest(
             query=q,
@@ -801,6 +820,15 @@ def _deep_research(_workspace_root, query: str = "", **_kwargs) -> str:
     return f"[tool_status=success; source=external]\n{result.get('answer') or ''}\n\nSOURCES\n" + "\n".join(sources)
 
 
+def _precheck_query(arguments: dict) -> str | None:
+    query = str(arguments.get("query") or "")
+    if not query.strip():
+        return "The query must not be empty."
+    if len(query) > SEARCH_MAX_QUERY_CHARS:
+        return f"The query is longer than {SEARCH_MAX_QUERY_CHARS} characters; shorten it."
+    return NETWORK_OFF_MESSAGE if network_mode() == "off" else None
+
+
 _DEEP_RESEARCH_TOOL = Tool(
     name="deep_research",
     description=(
@@ -813,8 +841,11 @@ _DEEP_RESEARCH_TOOL = Tool(
         "required": ["query"],
     },
     handler=_deep_research,
-    dangerous=False,
+    precheck=_precheck_query,
+    # It fetches several pages, so it is a network action: it needs approval and follows the network policy.
+    dangerous=True,
     external=True,
+    network=True,
 )
 
 
@@ -837,9 +868,9 @@ def _agent_tools(
 
     def restrict(tool: Tool) -> Tool:
         if tool.name == "git" and not allow_git_network:
-            return dataclasses.replace(tool, handler=functools.partial(tool.handler, allow_network=False))
+            return dataclasses.replace(tool, handler=restrict_handler(tool.handler, allow_network=False))
         if tool.name == "run_command" and not allow_network:
-            return dataclasses.replace(tool, handler=functools.partial(tool.handler, allow_network=False))
+            return dataclasses.replace(tool, handler=restrict_handler(tool.handler, allow_network=False))
         return tool
 
     base = tuple(restrict(tool) for tool in DEFAULT_TOOLS if tool.name not in _WEB_TOOL_NAMES)
@@ -853,7 +884,7 @@ def _agent_tools(
         tools = (*tools, _WEB_SEARCH_TOOL)
         if allow_network:
             tools = (*tools, _WEB_FETCH_TOOL)
-    if deep_research:
+    if deep_research and network_mode() != "off":
         tools = (*tools, _DEEP_RESEARCH_TOOL)
     if knowledge_search:
         tools = (*tools, _SEARCH_KNOWLEDGE_TOOL)
@@ -1141,7 +1172,7 @@ async def agent_approve(req: AgentApprovalRequest, request: Request):
 def agent_web_search(request: Request, payload: dict[str, Any] = Body(...)):
     """Web search for the CLI agent, through the same provider chain as the browser agent (host only)."""
     _authorize_system(request)
-    if _is_device_request(request) or _device_token(request):
+    if _is_device_request(request) or _device_token(request) or not _is_local_client(_client_host(request)):
         raise HTTPException(status_code=403, detail="Agent web search is only available from the host computer.")
     if network_mode() == "off":
         raise HTTPException(status_code=403, detail="Agent network access is turned off (TRINAXAI_AGENT_NETWORK=off).")

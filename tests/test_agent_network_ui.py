@@ -25,6 +25,8 @@ RUN = TOOLS["run_command"]
 @pytest.fixture(autouse=True)
 def _network_env(monkeypatch):
     monkeypatch.delenv("TRINAXAI_AGENT_NETWORK", raising=False)
+    monkeypatch.setattr(agent_service, "network_commands_reach_local_services", lambda: False)  # host-independent
+    monkeypatch.setattr(agent_ui, "network_commands_reach_local_services", lambda: False)
     web.set_default_search_provider(None)
     yield
     web.set_default_search_provider(None)

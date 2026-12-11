@@ -773,6 +773,7 @@ def test_tools_without_a_precheck_still_run(tmp_path: Path) -> None:
         name="legacy",
         dangerous=False,
         external=False,
+        parameters={"type": "object", "properties": {"a": {"type": "integer"}}},
         handler=lambda _root, **kwargs: ran.append(kwargs) or "ok",
         schema=lambda: {"type": "function", "function": {"name": "legacy", "parameters": {"type": "object"}}},
     )

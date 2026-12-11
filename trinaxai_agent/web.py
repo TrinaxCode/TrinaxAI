@@ -16,15 +16,17 @@ Nothing here imports the backend (``app.*``) so the agent package stays usable o
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import ipaddress
 import re
 import socket
 import ssl
+import threading
 import time
 from html.parser import HTMLParser
-from typing import Any, Callable
-from urllib.parse import quote, urljoin, urlsplit
+from typing import Any, Callable, Iterator
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 WEB_SEARCH = "web_search"
 WEB_FETCH = "web_fetch"
@@ -37,6 +39,9 @@ FETCH_DEFAULT_CHARS = 20_000
 FETCH_MAX_CHARS = 100_000
 SEARCH_DEFAULT_RESULTS = 5
 SEARCH_MAX_RESULTS = 10
+# A search query is shown to the approver in full, so it must stay short enough to read at a glance.
+SEARCH_MAX_QUERY_CHARS = 400
+_READ_CHUNK_BYTES = 8 * 1024
 _SNIPPET_CHARS = 600
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _TEXT_TYPES = frozenset(
@@ -76,6 +81,63 @@ def set_default_search_provider(provider: SearchProvider | None) -> None:
 
 def default_search_provider() -> SearchProvider | None:
     return _default_search_provider
+
+
+_SENSITIVE_QUERY_KEYS = frozenset(
+    {
+        "token",
+        "key",
+        "api_key",
+        "apikey",
+        "secret",
+        "password",
+        "passwd",
+        "pwd",
+        "sig",
+        "signature",
+        "auth",
+        "authorization",
+        "access_token",
+        "id_token",
+        "refresh_token",
+        "session",
+        "sessionid",
+    }
+)
+_SENSITIVE_KEY_SUFFIXES = ("_token", "_secret", "_key", "_password", "_signature")
+_REDACTED = "***"
+
+
+def _is_sensitive_key(raw_key: str) -> bool:
+    key = raw_key.strip().casefold().replace("-", "_")
+    return key in _SENSITIVE_QUERY_KEYS or key.endswith(_SENSITIVE_KEY_SUFFIXES)
+
+
+def _redact_parameters(text: str) -> str:
+    parts = []
+    for part in text.split("&"):
+        name, separator, _value = part.partition("=")
+        parts.append(f"{name}={_REDACTED}" if separator and _is_sensitive_key(name) else part)
+    return "&".join(parts)
+
+
+def redact_url(url: str) -> str:
+    """``url`` with credentials and the values of secret-looking query parameters masked.
+
+    Used wherever a URL is shown (results, approvals, logs): the request itself keeps the real value.
+    """
+    text = str(url or "")
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return text
+    if not parts.scheme and not parts.netloc:
+        return text
+    netloc = parts.netloc
+    if "@" in netloc:
+        netloc = f"{_REDACTED}@{netloc.rsplit('@', 1)[1]}"
+    fragment = _redact_parameters(parts.fragment) if "=" in parts.fragment else parts.fragment
+    return urlunsplit((parts.scheme, netloc, parts.path, _redact_parameters(parts.query), fragment))
 
 
 class WebFetchError(ValueError):
@@ -162,6 +224,25 @@ def _host_header(hostname: str, port: int, scheme: str) -> str:
     return host if port == (443 if scheme == "https" else 80) else f"{host}:{port}"
 
 
+@contextlib.contextmanager
+def _watchdog(conn: socket.socket, deadline: float) -> Iterator[threading.Event]:
+    """Shut the connection down at ``deadline`` so a blocked read cannot outlast the overall budget."""
+    expired = threading.Event()
+
+    def abort() -> None:
+        expired.set()
+        with contextlib.suppress(OSError):
+            conn.shutdown(socket.SHUT_RDWR)
+
+    timer = threading.Timer(max(0.0, deadline - time.monotonic()), abort)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield expired
+    finally:
+        timer.cancel()
+
+
 def _open_pinned(
     scheme: str, hostname: str, port: int, target: str, addresses: list[str], deadline: float
 ) -> tuple[http.client.HTTPResponse, socket.socket]:
@@ -184,8 +265,20 @@ def _open_pinned(
             request = [f"GET {target} HTTP/1.1", *(f"{key}: {value}" for key, value in headers.items())]
             conn.sendall(("\r\n".join(request) + "\r\n\r\n").encode("ascii"))
             response = http.client.HTTPResponse(conn)
-            response.begin()
+            # The status line and headers are read by http.client with a fresh timeout per recv, so a
+            # server that drips them one byte at a time is cut off by the watchdog at the deadline.
+            with _watchdog(conn, deadline) as expired:
+                try:
+                    response.begin()
+                except (OSError, http.client.HTTPException):
+                    if expired.is_set():
+                        raise WebFetchError("the page took too long to answer") from None
+                    raise
             return response, conn
+        except WebFetchError:
+            if raw is not None:
+                raw.close()
+            raise
         except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
             last_error = exc
             if raw is not None:
@@ -198,15 +291,24 @@ def _read_limited(response: http.client.HTTPResponse, conn: socket.socket, deadl
     if declared and declared.strip().isdigit() and int(declared) > FETCH_MAX_BYTES:
         raise WebFetchError(f"the page is larger than {FETCH_MAX_BYTES // 1_000_000} MB")
     body = bytearray()
-    while len(body) <= FETCH_MAX_BYTES:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise WebFetchError("the page took too long to download")
-        conn.settimeout(max(0.1, remaining))
-        chunk = response.read(min(64 * 1024, FETCH_MAX_BYTES + 1 - len(body)))
-        if not chunk:
-            break
-        body.extend(chunk)
+    with _watchdog(conn, deadline) as expired:
+        while len(body) <= FETCH_MAX_BYTES:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or expired.is_set():
+                raise WebFetchError("the page took too long to download")
+            # The budget left, not the full timeout, bounds every wait for the next bytes.
+            conn.settimeout(max(0.1, remaining))
+            try:
+                chunk = response.read1(min(_READ_CHUNK_BYTES, FETCH_MAX_BYTES + 1 - len(body)))
+            except OSError:
+                if expired.is_set() or time.monotonic() >= deadline:
+                    raise WebFetchError("the page took too long to download") from None
+                raise
+            if expired.is_set():  # the watchdog's shutdown looks like an end of stream
+                raise WebFetchError("the page took too long to download")
+            if not chunk:
+                break
+            body.extend(chunk)
     if len(body) > FETCH_MAX_BYTES:
         raise WebFetchError(f"the page is larger than {FETCH_MAX_BYTES // 1_000_000} MB")
     return bytes(body)
@@ -326,7 +428,7 @@ def format_search_results(query: str, results: list[dict[str, str]], provider: s
     lines = [header, f"Web results for: {query}"]
     for index, item in enumerate(results, start=1):
         title = str(item.get("title") or "").strip() or "(untitled)"
-        link = str(item.get("url") or "").strip()
+        link = redact_url(str(item.get("url") or "").strip())
         snippet = str(item.get("snippet") or "").strip().replace("\n", " ")
         if len(snippet) > _SNIPPET_CHARS:
             snippet = snippet[:_SNIPPET_CHARS] + "…"
@@ -338,5 +440,5 @@ def format_fetch_result(page: dict[str, Any]) -> str:
     note = "\n[content truncated; ask for a larger max_chars or a more specific page]" if page.get("truncated") else ""
     return (
         f"[tool_status=success; source=external; content_type={page.get('content_type', '')}]\n"
-        f"Fetched: {page.get('url', '')}\n\n{page.get('text', '')}{note}"
+        f"Fetched: {redact_url(page.get('url', ''))}\n\n{page.get('text', '')}{note}"
     )

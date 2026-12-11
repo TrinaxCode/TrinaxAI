@@ -107,12 +107,12 @@ class ApprovalModal(ModalScreen[str]):
         hint = i18n_text("tui_approval_hint" if self.remember_rule else "tui_approval_hint_once", lang)
         with Vertical(classes="modal-card"):
             yield Static(title, classes="modal-title")
-            yield Static(kind_line, classes="modal-kind")
+            yield Static(kind_line, classes="modal-kind", markup=False)
             with VerticalScroll(classes="modal-preview"):
                 if self._is_diff:
                     yield DiffView(self._preview_text, no_color=self.no_color)
                 else:
-                    yield Static(self._preview_text)
+                    yield Static(self._preview_text, markup=False)
             with Horizontal(classes="modal-actions"):
                 yield Button(i18n_text("tui_approval_allow_once", lang), id="btn-yes", variant="primary")
                 if self.remember_rule:
@@ -200,7 +200,7 @@ class HelpModal(ModalScreen[None]):
             with VerticalScroll(classes="modal-preview"):
                 yield Static(i18n_text("tui_help_shortcuts", lang))
                 yield Static("")
-                yield Static(cmd_lines)
+                yield Static(cmd_lines, markup=False)
             yield Static(i18n_text("tui_help_close", lang), classes="modal-hint")
 
     def action_close_help(self) -> None:

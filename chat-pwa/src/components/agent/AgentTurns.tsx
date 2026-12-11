@@ -244,7 +244,7 @@ const GIT_REMOTE_COMMAND = /^(push|pull|fetch)(\s|$)/;
 // Web tools always reach the internet; for commands the backend marks the approval with network=true.
 // Network actions are asked one by one, so the card says so instead of showing the generic prompt.
 function usesNetwork(step: AgentStep): boolean {
-  if (step.tool === 'web_search' || step.tool === 'web_fetch') return true;
+  if (step.tool === 'web_search' || step.tool === 'web_fetch' || step.tool === 'deep_research') return true;
   return step.tool === 'run_command' && String(step.args.network ?? '').toLowerCase() === 'true';
 }
 
@@ -255,7 +255,7 @@ function argSummary(tool: string, args: Record<string, string>): string {
   if (tool === 'edit_file') return args.path ?? '';
   if (tool === 'read_file' || tool === 'list_dir') return args.path ?? '.';
   if (tool === 'glob' || tool === 'grep') return args.pattern ?? '';
-  if (tool === 'search_knowledge' || tool === 'web_search') return args.query ?? '';
+  if (tool === 'search_knowledge' || tool === 'web_search' || tool === 'deep_research') return args.query ?? '';
   if (tool === 'web_fetch') return args.url ?? '';
   return Object.values(args).join(' ');
 }
@@ -322,8 +322,11 @@ function AgentStepCard({ step, isDark, cardBg, subtle, onApprove, t }: StepCardP
           {step.tool === 'git' && (
             <pre className={`mb-2 max-h-40 overflow-auto rounded-lg p-2 font-mono text-sm leading-relaxed ${isDark ? 'bg-black/40 text-white/80' : 'bg-gray-100 text-gray-800'}`}>$ git {step.args.args ?? step.args.command}</pre>
           )}
-          {(step.tool === 'web_search' || step.tool === 'web_fetch') && (
-            <pre className={`mb-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg p-2 font-mono text-sm leading-relaxed ${isDark ? 'bg-black/40 text-white/80' : 'bg-gray-100 text-gray-800'}`}>{step.args.query ?? step.args.url}</pre>
+          {(step.tool === 'web_search' || step.tool === 'web_fetch' || step.tool === 'deep_research') && (
+            <pre className={`mb-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg p-2 font-mono text-sm leading-relaxed ${isDark ? 'bg-black/40 text-white/80' : 'bg-gray-100 text-gray-800'}`}>{step.tool === 'web_fetch' ? step.args.url : step.args.query}</pre>
+          )}
+          {network && step.args.network_warning && (
+            <p className={`mb-2 leading-relaxed ${isDark ? 'text-amber-200' : 'text-amber-800'}`}>{step.args.network_warning}</p>
           )}
           {step.tool === 'run_command' && (
             <pre className={`mb-2 max-h-40 overflow-auto rounded-lg p-2 font-mono text-sm leading-relaxed ${isDark ? 'bg-black/40 text-white/80' : 'bg-gray-100 text-gray-800'}`}>$ {step.args.command}</pre>

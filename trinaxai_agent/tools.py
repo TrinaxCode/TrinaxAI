@@ -992,6 +992,42 @@ _BWRAP_NETWORK_ETC = (
 )
 
 
+# A user-space network stack that gives a fresh network namespace outbound access (NAT) without exposing
+# the host's own loopback services. ``pasta`` (from passt) is the supported one.
+_NETWORK_NAMESPACE_TOOL = "pasta"
+_PASTA_ISOLATION_FLAGS = (
+    "--config-net",
+    "--no-map-gw",  # the gateway address must not lead to the host's loopback
+    "-t",
+    "none",
+    "-u",
+    "none",
+    "-T",
+    "none",
+    "-U",
+    "none",
+)
+NETWORK_HOST_REACH_NOTE = "This command can also reach services running on this computer (such as TrinaxAI itself)."
+
+
+def _isolated_network_launcher() -> list[str] | None:
+    """The argv prefix that gives a command a private network namespace with outbound NAT only."""
+    pasta = shutil.which(_NETWORK_NAMESPACE_TOOL)
+    return [pasta, *_PASTA_ISOLATION_FLAGS, "--"] if pasta else None
+
+
+def network_commands_reach_local_services() -> bool:
+    """True when an approved network command could talk to services on this computer.
+
+    That is the case on Linux when bubblewrap has to share the host's network namespace because no
+    user-space network stack is installed. Seatbelt never allows loopback; with ``pasta`` the command
+    gets a fresh namespace.
+    """
+    if _bubblewrap_argv(Path.cwd(), ":") is None:
+        return False
+    return _isolated_network_launcher() is None
+
+
 def _bubblewrap_argv(workspace_root: Path, command: str, network: bool = False) -> list[str] | None:
     """Build a Linux sandbox for a shell command (networkless unless ``network`` is set).
 
@@ -1002,8 +1038,11 @@ def _bubblewrap_argv(workspace_root: Path, command: str, network: bool = False) 
     host cannot provide the isolation TrinaxAI promises, so callers must fail
     closed unless the user explicitly opts into the legacy unsafe behaviour.
 
-    With ``network`` the host's network namespace is shared and the resolver and certificate files
-    are mounted read-only; the filesystem confinement is unchanged.
+    With ``network`` the command gets outbound access and the resolver and certificate files are
+    mounted read-only; the filesystem confinement is unchanged. When ``pasta`` is installed the
+    command runs in a fresh network namespace behind it (outbound NAT, no access to the host's
+    loopback services); otherwise bubblewrap shares the host's network namespace and the command can
+    also reach local services, which the approval says.
     """
     if os.name != "posix" or not Path("/proc/self/ns/user").exists():
         return None
@@ -1012,7 +1051,9 @@ def _bubblewrap_argv(workspace_root: Path, command: str, network: bool = False) 
         return None
 
     root = workspace_root.resolve()
+    launcher = (_isolated_network_launcher() or []) if network else []
     argv = [
+        *launcher,
         bwrap,
         "--die-with-parent",
         "--new-session",
@@ -1877,6 +1918,35 @@ def tool_uses_network(tool: Tool, arguments: dict[str, Any]) -> bool:
     return tool.name == "run_command" and run_command_uses_network(arguments)
 
 
+# Names a model must never be able to set: they carry host-side restrictions, not tool input.
+RESERVED_ARGUMENT_NAMES = frozenset({"allow_network", "allow_git_network"})
+
+
+def declared_arguments(tool: Tool, arguments: dict[str, Any]) -> dict[str, Any]:
+    """The model-supplied arguments the tool's schema declares, minus reserved and ``_``-prefixed names.
+
+    A model must not reach handler keywords the host bound for it (``allow_network=False``), so every
+    other key is dropped before the approval prompt, the checks and the handler see the call.
+    """
+    properties = (getattr(tool, "parameters", None) or {}).get("properties")
+    declared = set(properties) if isinstance(properties, dict) else set()
+    return {
+        key: value
+        for key, value in arguments.items()
+        if key in declared and key not in RESERVED_ARGUMENT_NAMES and not str(key).startswith("_")
+    }
+
+
+def restrict_handler(handler: Callable[..., str], **forced: Any) -> Callable[..., str]:
+    """Wrap ``handler`` so ``forced`` keywords win over whatever the call passes (defense in depth)."""
+
+    @functools.wraps(handler)
+    def restricted(workspace_root: Path, *args: Any, **kwargs: Any) -> str:
+        return handler(workspace_root, *args, **{**kwargs, **forced})
+
+    return restricted
+
+
 def with_search_provider(tool: Tool, provider: web_helpers.SearchProvider) -> Tool:
     """A copy of the ``web_search`` tool that searches through ``provider`` (``(query, limit) -> results``)."""
     return replace(tool, handler=functools.partial(tool.handler, search_provider=provider))
@@ -1886,11 +1956,17 @@ def _network_refusal(arguments: dict[str, Any], *, needs_network: bool) -> str |
     return NETWORK_OFF_MESSAGE if needs_network and network_mode() == NETWORK_OFF else None
 
 
+_QUERY_TOO_LONG = f"The query is longer than {web_helpers.SEARCH_MAX_QUERY_CHARS} characters; shorten it."
+
+
 def _precheck_web_search(arguments: dict[str, Any]) -> str | None:
     refusal = _network_refusal(arguments, needs_network=True)
     if refusal:
         return refusal
-    return None if str(arguments.get("query") or "").strip() else "The query must not be empty."
+    query = str(arguments.get("query") or "")
+    if not query.strip():
+        return "The query must not be empty."
+    return _QUERY_TOO_LONG if len(query) > web_helpers.SEARCH_MAX_QUERY_CHARS else None
 
 
 def _precheck_web_fetch(arguments: dict[str, Any]) -> str | None:
@@ -2006,6 +2082,8 @@ def _web_search(
     text = " ".join(str(query or "").split())
     if not text:
         return format_tool_failure("web_search", "The query must not be empty.")
+    if len(str(query)) > web_helpers.SEARCH_MAX_QUERY_CHARS:
+        return format_tool_failure("web_search", _QUERY_TOO_LONG)
     provider = search_provider or web_helpers.default_search_provider()
     if provider is None:
         return format_tool_failure("web_search", "No web search provider is configured for this agent.")

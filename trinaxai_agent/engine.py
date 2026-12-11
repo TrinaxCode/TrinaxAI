@@ -39,6 +39,7 @@ from trinaxai_agent.tools import (
     SandboxError,
     Tool,
     build_tool_map,
+    declared_arguments,
     format_tool_failure,
     is_degraded_tool_result,
     normalize_tool_result,
@@ -608,6 +609,8 @@ class AgentEngine:
             result = format_tool_failure(name or "unknown", "The requested tool is not registered in this agent.")
             self._last_call_key = call_key
             return result
+        # Only what the tool's schema declares reaches the approval prompt, the checks and the handler.
+        args = declared_arguments(tool, args)
         if self.on_tool_start:
             self.on_tool_start(tool, args)
         # ponytail: consecutive-call guard; broader state tracking is unnecessary
