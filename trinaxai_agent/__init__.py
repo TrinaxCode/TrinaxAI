@@ -11,8 +11,11 @@ from trinaxai_agent.tools import (
     build_tool_map,
     format_tool_failure,
     is_degraded_tool_result,
+    network_mode,
     normalize_tool_result,
     shell_sandbox_status,
+    tool_uses_network,
+    with_search_provider,
 )
 
 __all__ = [
@@ -26,5 +29,8 @@ __all__ = [
     "format_tool_failure",
     "is_degraded_tool_result",
     "normalize_tool_result",
+    "network_mode",
     "shell_sandbox_status",
+    "tool_uses_network",
+    "with_search_provider",
 ]

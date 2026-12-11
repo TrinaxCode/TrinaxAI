@@ -194,6 +194,28 @@ describe('AgentInterfaceView', () => {
     expect(screen.getAllByText(/git push origin main/)).toHaveLength(2);
   });
 
+  it('labels network actions and asks about them with the network prompt, not the generic one', () => {
+    const steps = [
+      { id: 'n1', tool: 'web_search', dangerous: true, args: { query: 'vitest mocking' }, status: 'awaiting' as const },
+      { id: 'n2', tool: 'web_fetch', dangerous: true, args: { url: 'https://vitest.dev/guide' }, status: 'awaiting' as const },
+      { id: 'n3', tool: 'run_command', dangerous: true, args: { command: 'npm install left-pad', network: 'true' }, status: 'awaiting' as const },
+      { id: 'n4', tool: 'run_command', dangerous: true, args: { command: 'npm test' }, status: 'awaiting' as const },
+    ];
+    const p = props({ turns: [{ role: 'assistant' as const, content: '', steps }] });
+    render(<AgentInterfaceView {...p} />);
+
+    // Three network steps carry the badge and the network prompt; the plain command keeps its own hint.
+    expect(screen.getAllByText('agentNetworkBadge')).toHaveLength(3);
+    expect(screen.getAllByText('toolNetwork')).toHaveLength(3);
+    expect(screen.getAllByText('toolRun')).toHaveLength(1);
+    expect(screen.getAllByText('vitest mocking')).toHaveLength(2);
+    expect(screen.getAllByText('https://vitest.dev/guide')).toHaveLength(2);
+    expect(screen.getAllByText(/npm install left-pad/)).toHaveLength(2);
+    // The decision is still the user's: Allow / Reject per action.
+    fireEvent.click(screen.getAllByRole('button', { name: 'agentApprove' })[0]);
+    expect(p.approve).toHaveBeenCalledWith(steps[0], true);
+  });
+
   it('marks tools that could not do their job with a warning instead of a green check', () => {
     const steps = [
       { id: 'f1', tool: 'git', dangerous: true, args: { args: 'commit -m x' }, status: 'done' as const, result: '[tool_status=degraded; tool=git]\nWhat happened: git could not complete this request.' },

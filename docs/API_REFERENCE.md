@@ -58,6 +58,7 @@ because its transport peer is loopback.
 |---|---|---|
 | `POST /v1/chat/completions`, `/v1/research` | `chat` + rate limited | JSON/SSE chat and research. |
 | `POST /v1/agent`, `/v1/agent/approve`, `/v1/agent/cancel`, `GET /v1/agent/browse` | `agent` (loopback or granted device) | Workspace agent stream, approval/cancellation, and registered-root browsing. `yolo: true` additionally needs loopback (`agent_yolo`). |
+| `POST /v1/agent/web-search` | `agent` (host only; devices are refused) | Web search for the terminal agent through the configured provider chain. Refused when `TRINAXAI_AGENT_NETWORK=off`. |
 | `GET/POST /v1/voice/*` | `chat` + rate limited | Speech recognition and synthesis. |
 | `POST /documents/extract` | LAN/VPN or `chat` + rate limited | Stateless temporary document extraction. |
 | `GET /v1/sources/*`, `GET /v1/memory/*`, `POST /v1/memory/context`, `GET /v1/stats` | `read_private` | Private indexed and user data. |

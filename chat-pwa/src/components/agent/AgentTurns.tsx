@@ -241,6 +241,13 @@ const DANGEROUS_HINT: Record<string, 'toolWrite' | 'toolEdit' | 'toolRun' | 'too
 
 const GIT_REMOTE_COMMAND = /^(push|pull|fetch)(\s|$)/;
 
+// Web tools always reach the internet; for commands the backend marks the approval with network=true.
+// Network actions are asked one by one, so the card says so instead of showing the generic prompt.
+function usesNetwork(step: AgentStep): boolean {
+  if (step.tool === 'web_search' || step.tool === 'web_fetch') return true;
+  return step.tool === 'run_command' && String(step.args.network ?? '').toLowerCase() === 'true';
+}
+
 function argSummary(tool: string, args: Record<string, string>): string {
   if (tool === 'run_command') return args.command ?? '';
   if (tool === 'git') return `git ${args.args ?? args.command ?? ''}`;
@@ -249,6 +256,7 @@ function argSummary(tool: string, args: Record<string, string>): string {
   if (tool === 'read_file' || tool === 'list_dir') return args.path ?? '.';
   if (tool === 'glob' || tool === 'grep') return args.pattern ?? '';
   if (tool === 'search_knowledge' || tool === 'web_search') return args.query ?? '';
+  if (tool === 'web_fetch') return args.url ?? '';
   return Object.values(args).join(' ');
 }
 
@@ -281,15 +289,21 @@ function AgentStepCard({ step, isDark, cardBg, subtle, onApprove, t }: StepCardP
     }[step.status];
 
   const summary = argSummary(step.tool, step.args);
-  const dangerKey = step.tool === 'git' && GIT_REMOTE_COMMAND.test(step.args.args ?? step.args.command ?? '')
-    ? 'toolGitRemote'
-    : DANGEROUS_HINT[step.tool];
+  const network = usesNetwork(step);
+  const dangerKey = network
+    ? 'toolNetwork'
+    : step.tool === 'git' && GIT_REMOTE_COMMAND.test(step.args.args ?? step.args.command ?? '')
+      ? 'toolGitRemote'
+      : DANGEROUS_HINT[step.tool];
 
   return (
     <div className={`tc-agent-step mb-1.5 w-full min-w-0 animate-fade-up rounded-xl border px-3 py-3 text-sm ${cardBg}`}>
       <div className="flex items-center gap-2">
         {statusIcon}
         <span className={`font-mono font-semibold ${isDark ? 'text-white/80' : 'text-gray-700'}`}>{step.tool}</span>
+        {network && (
+          <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-semibold ${isDark ? 'bg-amber-400/15 text-amber-200' : 'bg-amber-100 text-amber-800'}`}>{t('agentNetworkBadge')}</span>
+        )}
         {summary && <span className={`min-w-0 flex-1 truncate font-mono ${subtle}`} title={summary}>{summary}</span>}
       </div>
 
@@ -307,6 +321,9 @@ function AgentStepCard({ step, isDark, cardBg, subtle, onApprove, t }: StepCardP
           )}
           {step.tool === 'git' && (
             <pre className={`mb-2 max-h-40 overflow-auto rounded-lg p-2 font-mono text-sm leading-relaxed ${isDark ? 'bg-black/40 text-white/80' : 'bg-gray-100 text-gray-800'}`}>$ git {step.args.args ?? step.args.command}</pre>
+          )}
+          {(step.tool === 'web_search' || step.tool === 'web_fetch') && (
+            <pre className={`mb-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg p-2 font-mono text-sm leading-relaxed ${isDark ? 'bg-black/40 text-white/80' : 'bg-gray-100 text-gray-800'}`}>{step.args.query ?? step.args.url}</pre>
           )}
           {step.tool === 'run_command' && (
             <pre className={`mb-2 max-h-40 overflow-auto rounded-lg p-2 font-mono text-sm leading-relaxed ${isDark ? 'bg-black/40 text-white/80' : 'bg-gray-100 text-gray-800'}`}>$ {step.args.command}</pre>

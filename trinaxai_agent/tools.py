@@ -30,6 +30,7 @@ import importlib.util
 import inspect
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -39,10 +40,11 @@ import tempfile
 import time
 import unicodedata
 import urllib.error
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Generator, NamedTuple, Sequence
 
+from trinaxai_agent import web as web_helpers
 from trinaxai_agent.extract import extract_document_text, is_document
 from trinaxai_agent.git_tool import (
     NETWORK,
@@ -702,6 +704,192 @@ def _is_enabled(name: str) -> bool:
     return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+# ------------------------------------------------------------------- network policy
+
+NETWORK_ENV = "TRINAXAI_AGENT_NETWORK"
+NETWORK_ASK = "ask"
+NETWORK_OFF = "off"
+NETWORK_OFF_MESSAGE = (
+    f"network access is turned off for the agent ({NETWORK_ENV}=off). "
+    f"The user can set {NETWORK_ENV}=ask to allow web search, page fetches and network commands with approval."
+)
+NETWORK_HOST_ONLY_MESSAGE = (
+    "commands that need the network can only run from the computer that hosts TrinaxAI, not from a paired device."
+)
+
+
+def network_mode() -> str:
+    """``ask`` (default: every network action needs approval) or ``off`` (all refused).
+
+    Anything other than an empty value or ``ask`` counts as ``off``: a typo must never widen access.
+    """
+    value = os.getenv(NETWORK_ENV, "").strip().lower()
+    return NETWORK_ASK if value in {"", NETWORK_ASK} else NETWORK_OFF
+
+
+def _as_flag(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_WRAPPERS = frozenset(
+    {"sudo", "env", "command", "exec", "time", "nohup", "nice", "timeout", "builtin", "xargs", "setsid"}
+)
+_FETCH_PROGRAMS = frozenset({"curl", "wget", "gh", "aria2c", "npx", "bunx", "pnpx", "uvx"})
+_PIP_NETWORK = frozenset({"install", "download", "wheel", "index"})
+_NETWORK_SUBCOMMANDS: dict[str, frozenset[str]] = {
+    "npm": frozenset(
+        {
+            "install",
+            "i",
+            "ci",
+            "add",
+            "update",
+            "upgrade",
+            "outdated",
+            "audit",
+            "view",
+            "info",
+            "search",
+            "publish",
+            "create",
+            "exec",
+            "login",
+        }
+    ),
+    "pnpm": frozenset(
+        {"install", "i", "add", "update", "up", "upgrade", "dlx", "create", "outdated", "audit", "publish", "fetch"}
+    ),
+    "yarn": frozenset({"install", "add", "up", "upgrade", "dlx", "create", "outdated", "audit", "publish"}),
+    "bun": frozenset({"install", "i", "add", "update", "create", "x", "outdated", "publish"}),
+    "pip": _PIP_NETWORK,
+    "pipx": frozenset({"install", "upgrade", "upgrade-all", "run", "inject", "reinstall-all"}),
+    "poetry": frozenset({"install", "add", "update", "lock", "publish"}),
+    "brew": frozenset({"install", "reinstall", "upgrade", "update", "fetch", "tap", "search", "info"}),
+    "cargo": frozenset({"add", "install", "fetch", "update", "publish", "search"}),
+    "gem": frozenset({"install", "update", "fetch", "search"}),
+    "bundle": frozenset({"install", "update", "add"}),
+    "composer": frozenset({"install", "require", "update", "create-project"}),
+    "docker": frozenset({"pull", "push", "login", "search"}),
+    "podman": frozenset({"pull", "push", "login", "search"}),
+    "git": frozenset({"clone", "fetch", "pull", "push", "ls-remote"}),
+}
+_DURATION = re.compile(r"[0-9.]+[smhd]?$")
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+_MAX_SHELL_DEPTH = 3
+
+
+def _command_segments(command: str) -> list[list[str]]:
+    """Split a shell command line into simple commands (``;``, ``&&``, ``|``, ``(...)`` ...)."""
+    source = command.replace("\n", " ; ")
+    try:
+        lexer = shlex.shlex(source, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:  # unbalanced quotes: still look at every word rather than miss a network call
+        return [part.split() for part in re.split(r"[;&|()\n]+", command) if part.strip()]
+    segments: list[list[str]] = [[]]
+    for token in tokens:
+        if all(char in "();<>|&" for char in token):
+            segments.append([])
+        else:
+            segments[-1].append(token)
+    return [segment for segment in segments if segment]
+
+
+def _strip_wrappers(words: list[str]) -> list[str]:
+    """Drop leading ``VAR=value``, ``sudo``, ``env``, ``timeout 60`` ... so the real program comes first."""
+    while words:
+        head = os.path.basename(words[0])
+        if _ASSIGNMENT.match(words[0]):
+            words = words[1:]
+        elif head in _WRAPPERS:
+            words = words[1:]
+            while words and (words[0].startswith("-") or (head == "env" and _ASSIGNMENT.match(words[0]))):
+                words = words[1:]
+            if head in {"timeout", "nice"} and words and _DURATION.match(words[0]):
+                words = words[1:]
+        else:
+            break
+    return words
+
+
+def _subcommands(words: list[str], limit: int = 2) -> list[str]:
+    """The first ``limit`` words that are not options (an option's value may take the first slot)."""
+    return [word for word in words if not word.startswith("-")][:limit]
+
+
+def _git_subcommand(words: list[str]) -> str:
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if word in {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}:
+            index += 2
+        elif word.startswith("-"):
+            index += 1
+        else:
+            return word
+    return ""
+
+
+def _segment_needs_network(words: list[str], depth: int) -> bool:
+    words = _strip_wrappers(words)
+    if not words:
+        return False
+    program = os.path.basename(words[0]).lower()
+    rest = words[1:]
+    if program == "eval":
+        return command_needs_network(" ".join(rest), _depth=depth + 1)
+    if program in _SHELLS:
+        for index, word in enumerate(rest):
+            if word.startswith("-") and not word.startswith("--") and "c" in word and index + 1 < len(rest):
+                return command_needs_network(rest[index + 1], _depth=depth + 1)
+        return False
+    if re.fullmatch(r"python[0-9.]*", program):
+        if "-m" in rest and rest.index("-m") + 1 < len(rest) and rest[rest.index("-m") + 1] in {"pip", "pipx", "uv"}:
+            module = rest.index("-m") + 1
+            return _segment_needs_network([rest[module], *rest[module + 1 :]], depth)
+        return False
+    if re.fullmatch(r"pip[0-9.]*", program):
+        program = "pip"
+    if program in _FETCH_PROGRAMS:
+        return True
+    if program == "git":
+        return _git_subcommand(rest) in _NETWORK_SUBCOMMANDS["git"]
+    if program == "yarn" and not rest:
+        return True  # a bare ``yarn`` installs
+    subs = _subcommands(rest)
+    if program == "uv":
+        if subs[:1] == ["pip"]:
+            return subs[1:2] != [] and subs[1] in _PIP_NETWORK | {"sync", "compile"}
+        return subs[:1] != [] and subs[0] in {"add", "sync", "lock", "tool", "python"}
+    if program == "go":
+        if subs[:1] == ["mod"]:
+            return subs[1:2] != [] and subs[1] in {"download", "tidy"}
+        return subs[:1] != [] and subs[0] in {"get", "install"}
+    allowed = _NETWORK_SUBCOMMANDS.get(program, frozenset())
+    return any(sub in allowed for sub in subs)
+
+
+def command_needs_network(command: str, *, _depth: int = 0) -> bool:
+    """True when a shell command line clearly needs the network (installs, downloads, remotes).
+
+    This only decides what the approval prompt says and whether the command gets network access
+    once approved. It is never a security boundary: a command it misses simply runs in the
+    networkless sandbox, where the network call fails.
+    """
+    if _depth > _MAX_SHELL_DEPTH or not command or not command.strip():
+        return False
+    return any(_segment_needs_network(segment, _depth) for segment in _command_segments(command))
+
+
+def run_command_uses_network(arguments: dict[str, Any]) -> bool:
+    """Whether a ``run_command`` call asks for, or evidently needs, network access."""
+    return _as_flag(arguments.get("network")) or command_needs_network(str(arguments.get("command") or ""))
+
+
 _GIT_SENSITIVE_NAMES = ("config", "config.worktree", "hooks")
 
 
@@ -792,8 +980,20 @@ def _git_identity_env(root: Path) -> tuple[str, ...]:
     return tuple(pairs)
 
 
-def _bubblewrap_argv(workspace_root: Path, command: str) -> list[str] | None:
-    """Build a networkless Linux sandbox for a shell command.
+# Read-only files a sandboxed command needs to resolve names and verify TLS once it may use the network.
+_BWRAP_NETWORK_ETC = (
+    "/etc/resolv.conf",
+    "/etc/hosts",
+    "/etc/nsswitch.conf",
+    "/etc/host.conf",
+    "/etc/ssl",
+    "/etc/ca-certificates",
+    "/etc/pki",
+)
+
+
+def _bubblewrap_argv(workspace_root: Path, command: str, network: bool = False) -> list[str] | None:
+    """Build a Linux sandbox for a shell command (networkless unless ``network`` is set).
 
     The namespace contains only the workspace, a private ``/tmp``/``$HOME`` and
     read-only operating-system runtime directories.  In particular, the host's
@@ -801,6 +1001,9 @@ def _bubblewrap_argv(workspace_root: Path, command: str) -> list[str] | None:
     symlinks point into ``/usr``).  Returning ``None`` means the
     host cannot provide the isolation TrinaxAI promises, so callers must fail
     closed unless the user explicitly opts into the legacy unsafe behaviour.
+
+    With ``network`` the host's network namespace is shared and the resolver and certificate files
+    are mounted read-only; the filesystem confinement is unchanged.
     """
     if os.name != "posix" or not Path("/proc/self/ns/user").exists():
         return None
@@ -814,6 +1017,7 @@ def _bubblewrap_argv(workspace_root: Path, command: str) -> list[str] | None:
         "--die-with-parent",
         "--new-session",
         "--unshare-all",
+        *(("--share-net",) if network else ()),
         "--clearenv",
         "--ro-bind",
         "/usr",
@@ -832,6 +1036,10 @@ def _bubblewrap_argv(workspace_root: Path, command: str) -> list[str] | None:
     # one directory of symlinks into /usr they dangle inside the sandbox ("python3: not found").
     if Path("/etc/alternatives").is_dir():
         argv.extend(("--ro-bind", "/etc/alternatives", "/etc/alternatives"))
+    if network:
+        for etc_path in _BWRAP_NETWORK_ETC:
+            if Path(etc_path).exists():
+                argv.extend(("--ro-bind", etc_path, etc_path))
 
     path_value = ":".join(
         (
@@ -878,12 +1086,7 @@ def _bubblewrap_argv(workspace_root: Path, command: str) -> list[str] | None:
             "PYTHONNOUSERSITE",
             "1",
             *_git_identity_env(root),
-            "--setenv",
-            "PIP_NO_INDEX",
-            "1",
-            "--setenv",
-            "npm_config_offline",
-            "true",
+            *(() if network else ("--setenv", "PIP_NO_INDEX", "1", "--setenv", "npm_config_offline", "true")),
             "/bin/sh",
             "-lc",
             command,
@@ -1214,6 +1417,32 @@ _SEATBELT_PROFILE_BASE = """\
 """
 
 
+# Appended after the base profile when a command may use the network (SBPL: the last matching rule wins).
+# Remote hosts, DNS and TLS trust are allowed; the host's own loopback services are not, so an approved
+# command cannot call the TrinaxAI API or Ollama as if it were the user.
+_SEATBELT_NETWORK_RULES = """\
+(allow network-outbound (remote tcp) (remote udp))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
+(allow system-socket)
+(allow system-info (info-type "net.link.addr"))
+(allow mach-lookup
+  (global-name "com.apple.dnssd.service")
+  (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+  (global-name "com.apple.trustd")
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.TrustEvaluationAgent")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.networkd"))
+(allow file-read*
+  (literal "/private/etc/resolv.conf") (literal "/private/etc/hosts") (literal "/private/etc/services")
+  (subpath "/private/etc/ssl")
+  (literal "/Library/Preferences/com.apple.networkd.plist")
+  (literal "/Library/Preferences/.GlobalPreferences.plist"))
+(deny network-outbound (remote ip "localhost:*"))
+"""
+
+
 @functools.lru_cache(maxsize=1)
 def _seatbelt_usable() -> bool:
     """True when this process can apply a Seatbelt profile (macOS with ``sandbox-exec``).
@@ -1236,7 +1465,7 @@ def _seatbelt_usable() -> bool:
     return probe.returncode == 0
 
 
-def _seatbelt_environment(root: Path, scratch: Path) -> dict[str, str]:
+def _seatbelt_environment(root: Path, scratch: Path, network: bool = False) -> dict[str, str]:
     """The only environment a macOS sandboxed command gets (the host's is never inherited)."""
     path_parts = [
         str(root / ".venv" / "bin"),
@@ -1256,8 +1485,7 @@ def _seatbelt_environment(root: Path, scratch: Path) -> dict[str, str]:
         "PATH": ":".join(path_parts),
         "LANG": "en_US.UTF-8",
         "PYTHONNOUSERSITE": "1",
-        "PIP_NO_INDEX": "1",
-        "npm_config_offline": "true",
+        **({} if network else {"PIP_NO_INDEX": "1", "npm_config_offline": "true"}),
         # No /etc/gitconfig or /etc/gitattributes inside the sandbox, as on Linux.
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_ATTR_NOSYSTEM": "1",
@@ -1269,14 +1497,15 @@ def _seatbelt_environment(root: Path, scratch: Path) -> dict[str, str]:
     return env
 
 
-def _seatbelt_argv(workspace_root: Path, command: str, scratch: Path) -> list[str] | None:
-    """Build a networkless macOS sandbox for a shell command (the Seatbelt twin of bubblewrap).
+def _seatbelt_argv(workspace_root: Path, command: str, scratch: Path, network: bool = False) -> list[str] | None:
+    """Build a macOS sandbox for a shell command (the Seatbelt twin of bubblewrap; networkless unless ``network``).
 
     ``scratch`` is a private directory that exists only for this command (the equivalent of
     bubblewrap's private ``/tmp``): ``TMPDIR`` and ``$HOME`` point into it and the caller removes it
     afterwards. The command can write only to the workspace and ``scratch``, read only the
     workspace, ``scratch`` and the operating system's and Homebrew's runtime directories (not the
-    user's home, ``/Users``, ``/Applications`` or ``/etc``), and has no network. Programs cannot
+    user's home, ``/Users``, ``/Applications`` or ``/etc``), and has no network unless ``network`` is set
+    (then remote hosts are reachable but the host's loopback is not). Programs cannot
     send Apple Events or reach most system services. ``.git/config`` and ``.git/hooks`` are
     read-only by path, and the ``.git`` directory itself cannot be renamed or deleted: otherwise a
     command could move it aside, edit the config under its new name and move it back.
@@ -1304,6 +1533,8 @@ def _seatbelt_argv(workspace_root: Path, command: str, scratch: Path) -> list[st
         params[f"PARENT{index}"] = parent
 
     profile = [_SEATBELT_PROFILE_BASE]
+    if network:
+        profile.append(_SEATBELT_NETWORK_RULES)
     if ancestors:
         parents = " ".join(f'(literal (param "PARENT{index}"))' for index in range(len(ancestors)))
         profile.append(f"(allow file-read-metadata {parents})\n")
@@ -1316,7 +1547,7 @@ def _seatbelt_argv(workspace_root: Path, command: str, scratch: Path) -> list[st
             params["GITDIR"] = git_dir
             profile.append('(deny file-write-unlink (literal (param "GITDIR")))\n')
 
-    environment = [f"{name}={value}" for name, value in _seatbelt_environment(root, scratch).items()]
+    environment = [f"{name}={value}" for name, value in _seatbelt_environment(root, scratch, network).items()]
     argv = ["/usr/bin/env", "-i", *environment, _SEATBELT_EXEC, "-p", "".join(profile)]
     for name, value in params.items():
         argv.extend(("-D", f"{name}={value}"))
@@ -1325,13 +1556,14 @@ def _seatbelt_argv(workspace_root: Path, command: str, scratch: Path) -> list[st
 
 
 @contextlib.contextmanager
-def _command_sandbox(root: Path, command: str) -> Generator[list[str] | None, None, None]:
+def _command_sandbox(root: Path, command: str, network: bool = False) -> Generator[list[str] | None, None, None]:
     """Yield the argv that runs ``command`` isolated, or ``None`` when this host cannot isolate it.
 
     Linux uses bubblewrap, macOS uses Seatbelt (with a private scratch directory that is deleted
-    when the command is done).
+    when the command is done). ``network`` lets the command reach remote hosts; nothing else widens.
     """
-    argv = _bubblewrap_argv(root, command)
+    extra: dict[str, Any] = {"network": True} if network else {}
+    argv = _bubblewrap_argv(root, command, **extra)
     if argv is not None:
         yield argv
         return
@@ -1341,7 +1573,7 @@ def _command_sandbox(root: Path, command: str) -> Generator[list[str] | None, No
     scratch = Path(tempfile.mkdtemp(prefix="trinaxai-sandbox-")).resolve()
     try:
         (scratch / "home").mkdir()
-        yield _seatbelt_argv(root, command, scratch)
+        yield _seatbelt_argv(root, command, scratch, **extra)
     finally:
         _kill_sandbox_leftovers(str(scratch))
         shutil.rmtree(scratch, ignore_errors=True)
@@ -1447,17 +1679,22 @@ def _run_process_to_files(argv: list[str], kwargs: dict[str, Any]) -> tuple[int,
     return proc.returncode, stdout, stderr
 
 
-def _run_command(workspace_root: Path, command: str, **_: Any) -> str:
+def _run_command(workspace_root: Path, command: str, network: Any = False, allow_network: bool = True, **_: Any) -> str:
     cmd = (command or "").strip()
     if not cmd:
         return "error: empty command"
+    wants_network = run_command_uses_network({"command": cmd, "network": network})
+    if wants_network and not allow_network:
+        return f"error: {NETWORK_HOST_ONLY_MESSAGE}"
+    if wants_network and network_mode() == NETWORK_OFF:
+        return f"error: {NETWORK_OFF_MESSAGE}"
 
     root = workspace_root.resolve()
     guard: _GitGuardSnapshot | None = None
     restored: list[str] = []
     unverified = False
     try:
-        with _command_sandbox(root, cmd) as argv:
+        with _command_sandbox(root, cmd, **({"network": True} if wants_network else {})) as argv:
             sandboxed = argv is not None
             if argv is None:
                 if not _is_enabled(_UNSANDBOXED_COMMAND_ENV):
@@ -1507,7 +1744,8 @@ def _run_command(workspace_root: Path, command: str, **_: Any) -> str:
             "\n[warning: the protected git metadata could not be verified or restored (.git was "
             "replaced or is unreadable). Check .git/config and .git/hooks before running git here.]"
         )
-    status = f"[exit {returncode}; {'sandboxed, network=off' if sandboxed else 'UNSANDBOXED opt-in'}]"
+    mode = f"sandboxed, network={'on' if wants_network else 'off'}"
+    status = f"[exit {returncode}; {mode if sandboxed else 'UNSANDBOXED opt-in'}]"
     return _truncate(f"{status}\n{out}".strip()) or status
 
 
@@ -1613,6 +1851,9 @@ class Tool:
     # Like ``precheck`` but may look at the workspace (for example the state of a git
     # repository), so it can also spare the user a prompt for a call that is certain to fail.
     state_check: Callable[[Path, dict[str, Any]], str | None] | None = None
+    # A network tool always reaches out to the internet. It needs the user's approval like any other
+    # dangerous tool, and UIs label it so the user knows what they are allowing.
+    network: bool = False
 
     def schema(self) -> dict[str, Any]:
         """Return the Ollama/OpenAI-style function schema for this tool."""
@@ -1624,6 +1865,47 @@ class Tool:
                 "parameters": self.parameters,
             },
         }
+
+
+def tool_uses_network(tool: Tool, arguments: dict[str, Any]) -> bool:
+    """Whether this call reaches the internet: a web tool, or a command that asks for / needs network.
+
+    ``git`` is not counted: it has its own remote gate and prompt. UIs use this to label approvals.
+    """
+    if getattr(tool, "network", False):
+        return True
+    return tool.name == "run_command" and run_command_uses_network(arguments)
+
+
+def with_search_provider(tool: Tool, provider: web_helpers.SearchProvider) -> Tool:
+    """A copy of the ``web_search`` tool that searches through ``provider`` (``(query, limit) -> results``)."""
+    return replace(tool, handler=functools.partial(tool.handler, search_provider=provider))
+
+
+def _network_refusal(arguments: dict[str, Any], *, needs_network: bool) -> str | None:
+    return NETWORK_OFF_MESSAGE if needs_network and network_mode() == NETWORK_OFF else None
+
+
+def _precheck_web_search(arguments: dict[str, Any]) -> str | None:
+    refusal = _network_refusal(arguments, needs_network=True)
+    if refusal:
+        return refusal
+    return None if str(arguments.get("query") or "").strip() else "The query must not be empty."
+
+
+def _precheck_web_fetch(arguments: dict[str, Any]) -> str | None:
+    refusal = _network_refusal(arguments, needs_network=True)
+    if refusal:
+        return refusal
+    try:
+        web_helpers.parse_http_url(str(arguments.get("url") or ""))
+    except web_helpers.WebFetchError as exc:
+        return str(exc)
+    return None
+
+
+def _precheck_run_command(arguments: dict[str, Any]) -> str | None:
+    return _network_refusal(arguments, needs_network=run_command_uses_network(arguments))
 
 
 def _precheck_git(arguments: dict[str, Any]) -> str | None:
@@ -1700,6 +1982,55 @@ def _git_state_check(root: Path, arguments: dict[str, Any]) -> str | None:
     if code == 0:  # exit 1 means there are staged changes; anything else is an error to ignore
         return "nothing is staged, so this commit would fail. Stage the files first with the git tool (add <file>), or use commit -a for tracked files."
     return None
+
+
+def _bounded_int(value: Any, default: int, low: int, high: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return default if number == 0 else max(low, min(number, high))
+
+
+def _web_search(
+    workspace_root: Path,
+    query: Any = "",
+    max_results: Any = None,
+    search_provider: web_helpers.SearchProvider | None = None,
+    **_: Any,
+) -> str:
+    """Search the web through the injected provider (or the process-wide default)."""
+    del workspace_root
+    if network_mode() == NETWORK_OFF:
+        return format_tool_failure("web_search", NETWORK_OFF_MESSAGE)
+    text = " ".join(str(query or "").split())
+    if not text:
+        return format_tool_failure("web_search", "The query must not be empty.")
+    provider = search_provider or web_helpers.default_search_provider()
+    if provider is None:
+        return format_tool_failure("web_search", "No web search provider is configured for this agent.")
+    limit = _bounded_int(max_results, web_helpers.SEARCH_DEFAULT_RESULTS, 1, web_helpers.SEARCH_MAX_RESULTS)
+    try:
+        results, name = web_helpers.search_results(provider, text, limit)
+    except Exception as exc:  # noqa: BLE001 - a provider failure must not crash the loop
+        return format_tool_failure("web_search", exc)
+    return web_helpers.format_search_results(text, results, name)
+
+
+def _web_fetch(workspace_root: Path, url: Any = "", max_chars: Any = None, **_: Any) -> str:
+    """Read one public web page as text (SSRF-guarded, bounded in time and size)."""
+    del workspace_root
+    if network_mode() == NETWORK_OFF:
+        return format_tool_failure("web_fetch", NETWORK_OFF_MESSAGE)
+    address = str(url or "").strip()
+    if not address:
+        return format_tool_failure("web_fetch", "The URL must not be empty.")
+    limit = _bounded_int(max_chars, web_helpers.FETCH_DEFAULT_CHARS, 500, web_helpers.FETCH_MAX_CHARS)
+    try:
+        page = web_helpers.fetch_url(address, max_chars=limit)
+    except web_helpers.WebFetchError as exc:
+        return format_tool_failure("web_fetch", exc)
+    return web_helpers.format_fetch_result(page)
 
 
 def _string_param(desc: str) -> dict[str, Any]:
@@ -1797,18 +2128,71 @@ DEFAULT_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="run_command",
         description=(
-            "Run a command in a networkless OS sandbox containing only the workspace and "
-            "read-only runtime binaries. Refuses to run if supported isolation is unavailable."
+            "Run a command in an OS sandbox containing only the workspace and read-only runtime binaries. "
+            "By default it has no network. Commands that install packages (npm, pnpm, yarn, bun, pip, uv, "
+            "brew, cargo, go, gem) or download (curl, wget, git clone/fetch/pull/push, gh, docker pull) get "
+            "network access automatically; for anything else that needs the internet pass network=true. "
+            "Network commands run in the same filesystem sandbox, and need the user's approval for the network access. "
+            "Refuses to run if supported isolation is unavailable."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "command": _string_param("Shell command to execute."),
+                "network": {
+                    "type": "boolean",
+                    "description": "Set true when the command must reach the internet (the user is asked to approve).",
+                },
             },
             "required": ["command"],
         },
         handler=_run_command,
         dangerous=True,
+        precheck=_precheck_run_command,
+    ),
+    Tool(
+        name="web_search",
+        description=(
+            "Search the public web and get a list of titles, URLs and snippets. Use it for current facts, "
+            "documentation, error messages and package names. Needs the user's approval (network access). "
+            "Follow up with web_fetch to read a result."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": _string_param("What to search for."),
+                "max_results": {
+                    "type": "integer",
+                    "description": "How many results to return (default 5, at most 10).",
+                },
+            },
+            "required": ["query"],
+        },
+        handler=_web_search,
+        dangerous=True,
+        external=True,
+        network=True,
+        precheck=_precheck_web_search,
+    ),
+    Tool(
+        name="web_fetch",
+        description=(
+            "Download one public http(s) web page and return it as readable text. Local and private network "
+            "addresses are refused. Needs the user's approval (network access)."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "url": _string_param("The http:// or https:// address to read."),
+                "max_chars": {"type": "integer", "description": "Maximum characters to return (default 20000)."},
+            },
+            "required": ["url"],
+        },
+        handler=_web_fetch,
+        dangerous=True,
+        external=True,
+        network=True,
+        precheck=_precheck_web_fetch,
     ),
     Tool(
         name="git",

@@ -17,6 +17,7 @@ EXPECTED_OPERATIONS = {
     ("POST", "/v1/agent"),
     ("POST", "/v1/agent/approve"),
     ("POST", "/v1/agent/cancel"),
+    ("POST", "/v1/agent/web-search"),
     ("GET", "/v1/agent/browse"),
     ("GET", "/v1/sources"),
     ("GET", "/v1/sources/{collection}/{file}/chunks"),

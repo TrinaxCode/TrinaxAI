@@ -25,10 +25,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from trinaxai_agent import Tool, is_degraded_tool_result
+from trinaxai_agent import Tool, is_degraded_tool_result, tool_uses_network
 from trinaxai_agent.git_tool import LOCAL, NETWORK, READ, git_display, git_input, git_risk, parse_git_args
 from trinaxai_agent.tools import SandboxError, _resolve_in_workspace
-from trinaxai_cli.i18n import text
+from trinaxai_cli.i18n import normalize_lang, text
 
 MODE_DEFAULT = "default"
 MODE_ACCEPT_EDITS = "accept-edits"
@@ -42,6 +42,23 @@ EDIT_TOOLS = frozenset({"write_file", "edit_file"})
 # "Don't ask again" is offered only for these git subcommands: they add or record work and
 # cannot discard it. Anything that rewrites, deletes or talks to a remote is asked every time.
 _REMEMBERABLE_GIT = frozenset({"add", "commit"})
+
+# Shown on every approval that gives the Agent internet access (web search, page fetch, installs,
+# downloads), so the user knows what they are allowing. Network actions are never "don't ask again".
+_NETWORK_LABEL = {"en": "network access", "es": "acceso a la red"}
+_NETWORK_NOTE = {
+    "en": "This uses the network: the Agent will reach the internet.",
+    "es": "Esto usa la red: el Agente accederá a internet.",
+}
+
+
+def network_label(language: str = "en") -> str:
+    return _NETWORK_LABEL[normalize_lang(language)]
+
+
+def network_note(language: str = "en") -> str:
+    return _NETWORK_NOTE[normalize_lang(language)]
+
 
 _SHELL_META = re.compile(r"[;&|<>`$()\n\\]")
 # "Don't ask again" may widen only for commands that cannot execute other code or
@@ -157,6 +174,8 @@ class ApprovalPolicy:
         return self.mode
 
     def rule_for(self, tool: Tool, args: dict[str, Any]) -> str | None:
+        if tool_uses_network(tool, args):
+            return None  # network access is approved one action at a time
         if tool.name in EDIT_TOOLS:
             return "edits"
         if tool.name == "run_command":
@@ -418,6 +437,7 @@ _PRIMARY_ARG = {
     "grep": "pattern",
     "run_command": "command",
     "web_search": "query",
+    "web_fetch": "url",
     "deep_research": "query",
     "search_knowledge": "query",
     "search_memory": "query",
@@ -481,6 +501,19 @@ def summarize_result(tool: Tool, result: str, max_lines: int = 8) -> tuple[list[
         if len(output) > max_lines:
             shown.append(f"… +{len(output) - max_lines} lines")
         return ([_clip(header, 80)] + shown) if shown else [_clip(header or "done", 80)], False
+    if name == "web_search":
+        found = re.findall(r"^\[(\d+)\] (.+)\n(\S+)", body, re.MULTILINE)
+        if found:
+            shown = [f"{title} — {url}" for _, title, url in found[:5]]
+            return [_clip(line, 160) for line in shown] + (
+                [f"… +{len(found) - 5} more"] if len(found) > 5 else []
+            ), False
+        if "content=none" in (lines[0] if lines else ""):
+            return ["no results"], False
+    if name == "web_fetch":
+        fetched = next((line.removeprefix("Fetched: ") for line in lines if line.startswith("Fetched: ")), "")
+        if fetched:
+            return [_clip(f"{fetched} ({len(body)} chars)", 160)], False
     if name == "todo_write":
         return [_clip(lines[0] if lines else "updated", 80)], False
     first = next((line.strip() for line in lines if line.strip()), "")
@@ -662,6 +695,10 @@ class AgentRenderer:
             self.ui.code(git_display(args), "bash")
             if git_risk(git_input(args)) == NETWORK:
                 self.ui.say("  ⎿ " + text("perm_git_network", self.language), style="yellow")
+        elif tool.name in {"web_search", "web_fetch"}:
+            self.ui.code(str(args.get("query") or args.get("url") or ""), "text")
+        if tool_uses_network(tool, args):
+            self.ui.say("  ⎿ " + network_note(self.language), style="yellow")
 
     def _ask(self, tool: Tool, args: dict[str, Any]) -> bool:
         lang = self.language
@@ -682,7 +719,8 @@ class AgentRenderer:
             label = f"git {label}" if rule.startswith("git:") else label
             options.append(("always", text("perm_always_rule", lang, rule=label)))
         options.append(("no", text("perm_no", lang)))
-        choice = self.ui.choose(text("perm_title", lang, action=tool.name), options, default=0)
+        action = f"{tool.name} ({network_label(lang)})" if tool_uses_network(tool, args) else tool.name
+        choice = self.ui.choose(text("perm_title", lang, action=action), options, default=0)
         if choice == "always":
             self.policy.remember(tool, args)
             return True

@@ -252,6 +252,7 @@ garbage.
 | `TRINAXAI_AGENT_HTTP_YOLO` | `0` | Enables HTTP auto-approval after the caller also proves `agent_yolo`; with the normal remote gate disabled, this remains loopback-only. |
 | `TRINAXAI_AGENT_ALLOW_UNSANDBOXED_COMMANDS` | `0` | Explicit high-risk compatibility escape hatch when an OS command sandbox is unavailable. With the default `0`, terminal execution fails closed. |
 | `TRINAXAI_AGENT_GIT_HOOKS` | `0` | Let the Agent's `git` tool run the repository's git hooks (pre-commit, pre-push ...). Off by default because hooks run on the host with your credentials and can be redirected into the workspace (`core.hooksPath`), where the Agent can write files. |
+| `TRINAXAI_AGENT_NETWORK` | `ask` | Internet access for the Agent: `web_search`, `web_fetch` and commands that install packages or download (npm/pip install, curl, git clone ...). `ask` lets the model request it and asks you to approve every action (one at a time, never "don't ask again"); `--yolo` skips the prompt on the host only. `off` refuses all of it: the web tools disappear from the HTTP agent and network commands are rejected before any prompt. Any other value counts as `off`. Paired devices keep `web_search` (with approval) but never get `web_fetch` or network commands. |
 
 File tools resolve symlinks and reject paths outside the selected workspace.
 Terminal commands run in an OS sandbox without network access where the workspace is

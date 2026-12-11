@@ -546,7 +546,12 @@ def test_macos_sandbox_enforces_isolation_for_real(monkeypatch, tmp_path: Path) 
         peek = _run_command(workspace, f"ls {home} {home}/.ssh /Applications /Users 2>&1; echo rc=$?")
         # Every listing is refused: the only lines are the status header, errors and the exit code.
         body = [line for line in peek.splitlines()[1:] if line.strip()]
-        assert body and all("Operation not permitted" in line or line.startswith("rc=") for line in body), peek
+        assert body and all(
+            "Operation not permitted" in line
+            or line.startswith("rc=")
+            or (".ssh" in line and "No such file or directory" in line)  # the host may simply have no ~/.ssh
+            for line in body
+        ), peek
 
         python = agent_tools.shutil.which("python3")
         if python:

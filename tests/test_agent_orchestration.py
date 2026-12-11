@@ -73,8 +73,9 @@ def test_agent_tool_list_uses_live_scopes_and_services(monkeypatch) -> None:
 
     # Legacy LAN credentials with the retired host-only agent scope must not
     # make the HTTP agent reachable; the route authorizer rejects them first.
+    # The web tools are network actions: they are offered only with the "web" capability.
     assert agent_service._available_agent_tool_names(request, private_web) == {
-        tool.name for tool in agent_service.DEFAULT_TOOLS
+        tool.name for tool in agent_service.DEFAULT_TOOLS if tool.name not in {"web_search", "web_fetch"}
     }
 
     full = SimpleNamespace(state=SimpleNamespace(trinaxai_identity={"scopes": ["agent", "read_private", "web"]}))

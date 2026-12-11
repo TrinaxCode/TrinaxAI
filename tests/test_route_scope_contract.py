@@ -51,6 +51,7 @@ EXPECTED_SCOPES: dict[tuple[str, str], str] = {
     ("POST", "/system/stop-all"): "system",
     ("POST", "/v1/agent"): "agent",
     ("POST", "/v1/agent/approve"): "agent",
+    ("POST", "/v1/agent/web-search"): "agent",
     ("GET", "/v1/agent/browse"): "agent",
     ("POST", "/v1/agent/cancel"): "agent",
     ("POST", "/v1/chat/completions"): "chat",

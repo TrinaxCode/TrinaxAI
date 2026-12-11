@@ -33,11 +33,22 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from fastapi import Body
+
 from app.schemas import AgentCancelRequest
 from app.security.admin_auth import _device_token, authorize_scope, proxy_secret_file
 from app.security.device_auth import credential_files
 from trinaxai.errors import ErrorCategory, classify_error
-from trinaxai_agent import DEFAULT_TOOLS, AgentEngine, Tool, format_tool_failure  # noqa: E402
+from trinaxai_agent import (  # noqa: E402
+    DEFAULT_TOOLS,
+    AgentEngine,
+    Tool,
+    build_tool_map,
+    format_tool_failure,
+    network_mode,
+    tool_uses_network,
+    with_search_provider,
+)
 from trinaxai_agent.engine import AgentCancelled  # noqa: E402
 from trinaxai_agent.git_tool import READ as _GIT_READ  # noqa: E402
 from trinaxai_agent.git_tool import git_input, git_risk  # noqa: E402
@@ -548,7 +559,7 @@ _SAFE_ARG_MAX_CHARS = 1200
 _SAFE_ARG_HEAD_CHARS = 800
 _SAFE_ARG_TAIL_CHARS = 400
 _SAFE_COMMAND_MAX_CHARS = 16_384
-_SAFE_COMMAND_KEYS = frozenset({"command", "args"})
+_SAFE_COMMAND_KEYS = frozenset({"command", "args", "url"})
 
 
 def _arg_text(value: object) -> str:
@@ -560,8 +571,21 @@ def _truncate_preserving_ends(text: str, *, head: int, tail: int) -> str:
     return f"{text[:head]}…({omitted} chars truncated)…{text[-tail:]}"
 
 
+def _approval_args(tool: Tool, args: dict) -> dict:
+    """Arguments shown in an approval prompt, with an authoritative ``network`` marker.
+
+    Clients that only render ``args`` (the PWA) still learn that the action reaches the internet, and
+    a model-supplied ``network`` value can never hide or fake that.
+    """
+    shown = _safe_args(args)
+    shown.pop("network", None)
+    if tool.name == "run_command" and tool_uses_network(tool, args):
+        shown["network"] = "true"
+    return shown
+
+
 def _wait_for_approval(session: dict, tool: Tool, args: dict) -> bool:
-    if tool.name in {"run_command", "git"} and any(
+    if tool.name in {"run_command", "git", "web_fetch"} and any(
         len(_arg_text(args[key])) > _SAFE_COMMAND_MAX_CHARS for key in _SAFE_COMMAND_KEYS if key in args
     ):
         LOG.warning("Refused HTTP approval for oversized %s payload", tool.name)
@@ -580,7 +604,8 @@ def _wait_for_approval(session: dict, tool: Tool, args: dict) -> bool:
             "type": "approval_request",
             "approval_id": approval_id,
             "tool": tool.name,
-            "args": _safe_args(args),
+            "args": _approval_args(tool, args),
+            "network": tool_uses_network(tool, args),
         },
     ):
         with _approval_lock(session):
@@ -722,58 +747,27 @@ _LIST_COLLECTIONS_TOOL = Tool(
 )
 
 
+def _search_provider(query: str, limit: int) -> tuple[list[dict[str, str]], str]:
+    """The agent's search provider: TrinaxAI's configured chain (Brave, SearXNG, DuckDuckGo, Bing)."""
+    from .web_search_service import search_web
+
+    results, provider = search_web(query)
+    return results[:limit], provider
+
+
+_WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch"})
+_AGENT_TOOLS = build_tool_map()
+# ``web_search`` is the agent package's tool (network kind, asks for approval) searching through the
+# backend's provider chain; ``web_fetch`` needs no provider.
+_WEB_SEARCH_TOOL = with_search_provider(_AGENT_TOOLS["web_search"], _search_provider)
+_WEB_FETCH_TOOL = _AGENT_TOOLS["web_fetch"]
+
+
 def _web_search(_workspace_root, query: str = "", **_kwargs) -> str:
-    """Search the public web (via TrinaxAI's configured provider) and return results.
-
-    Gives the agent live information beyond the workspace and the indexed
-    knowledge base. Returns titled snippets with URLs, or a note when web search
-    is disabled or nothing is found.
-    """
-    from .web_search_service import WebSearchError, search_web
-
-    q = (query or "").strip()
-    if not q:
+    """Search the public web (via TrinaxAI's configured provider) and return titled snippets with URLs."""
+    if not (query or "").strip():
         return format_tool_failure("web_search", "The query must not be empty.", external=True)
-    try:
-        results, provider = search_web(q)
-    except WebSearchError as exc:
-        return format_tool_failure("web_search", exc, external=True)
-    except Exception as exc:  # noqa: BLE001 - report failures to the model
-        return format_tool_failure("web_search", exc, external=True)
-    if not results:
-        return (
-            "[tool_status=success; source=external; content=none]\n"
-            f"The external web search returned no results for: {q}\n"
-            "No external evidence was retrieved. Continue with local/model knowledge and say so explicitly."
-        )
-    lines = [f"[tool_status=success; source=external; provider={provider}]", f"Web results for: {q}"]
-    for index, item in enumerate(results, start=1):
-        title = (item.get("title") or "").strip() or "(untitled)"
-        url = (item.get("url") or "").strip()
-        snippet = (item.get("snippet") or "").strip().replace("\n", " ")
-        if len(snippet) > 600:
-            snippet = snippet[:600] + "…"
-        lines.append(f"[{index}] {title}\n{url}\n{snippet}")
-    return "\n\n".join(lines)
-
-
-_WEB_SEARCH_TOOL = Tool(
-    name="web_search",
-    description=(
-        "Search the public web for up-to-date information relevant to a query. Use this when "
-        "the answer needs current facts or sources not present in the workspace or indexed knowledge."
-    ),
-    parameters={
-        "type": "object",
-        "properties": {
-            "query": {"type": "string", "description": "What to search for on the web."},
-        },
-        "required": ["query"],
-    },
-    handler=_web_search,
-    dangerous=False,
-    external=True,
-)
+    return _WEB_SEARCH_TOOL.handler(_workspace_root, query=query, **_kwargs)
 
 
 def _deep_research(_workspace_root, query: str = "", **_kwargs) -> str:
@@ -830,25 +824,35 @@ def _agent_tools(
     deep_research: bool = True,
     available_names: set[str] | frozenset[str] | None = None,
     allow_git_network: bool = True,
+    allow_network: bool = True,
 ) -> tuple[Tool, ...]:
     """Build the registered tool list; flags and capabilities only restrict it.
 
     ``git push/pull/fetch`` use the host user's own credentials, so a request
     that does not come from the host itself gets a ``git`` tool that refuses them.
+    Fetching pages and commands that need the network follow the same host-only rule: another device
+    gets no ``web_fetch`` and its ``run_command`` stays networkless. It keeps ``web_search`` (approval required).
+    ``TRINAXAI_AGENT_NETWORK=off`` removes the web tools for everyone.
     """
-    base = tuple(
-        tool
-        if tool.name != "git" or allow_git_network
-        else dataclasses.replace(tool, handler=functools.partial(tool.handler, allow_network=False))
-        for tool in DEFAULT_TOOLS
-    )
+
+    def restrict(tool: Tool) -> Tool:
+        if tool.name == "git" and not allow_git_network:
+            return dataclasses.replace(tool, handler=functools.partial(tool.handler, allow_network=False))
+        if tool.name == "run_command" and not allow_network:
+            return dataclasses.replace(tool, handler=functools.partial(tool.handler, allow_network=False))
+        return tool
+
+    base = tuple(restrict(tool) for tool in DEFAULT_TOOLS if tool.name not in _WEB_TOOL_NAMES)
     tools = (
         *base,
         _SEARCH_MEMORY_TOOL,
         _LIST_COLLECTIONS_TOOL,
     )
-    if web_search:
+    if web_search and network_mode() != "off":
+        # A paired device with the ``web`` scope keeps web search, as before; it now asks for approval.
         tools = (*tools, _WEB_SEARCH_TOOL)
+        if allow_network:
+            tools = (*tools, _WEB_FETCH_TOOL)
     if deep_research:
         tools = (*tools, _DEEP_RESEARCH_TOOL)
     if knowledge_search:
@@ -884,13 +888,13 @@ def _available_agent_tool_names(
     web_available = provider in {"auto", "brave", "searxng", "duckduckgo", "bing-rss"}
     index_available = state.fusion_retriever is not None
 
-    names = {tool.name for tool in DEFAULT_TOOLS}
+    names = {tool.name for tool in DEFAULT_TOOLS if tool.name not in _WEB_TOOL_NAMES}
     if can_private:
         names.update({"search_memory"})
         if index_available and req.knowledge_search:
             names.update({"search_knowledge", "list_collections"})
     if can_web and web_available and req.web_search:
-        names.add("web_search")
+        names.update(_WEB_TOOL_NAMES)
         if req.deep_research:
             names.add("deep_research")
     if workspace is not None and not _command_sandbox_available():
@@ -913,7 +917,13 @@ def _run_engine_worker(
         _touch_session(session, current_tool=tool.name, step=True)
         _queue_event(
             session,
-            {"type": "tool_start", "tool": tool.name, "dangerous": tool.dangerous, "args": _safe_args(args)},
+            {
+                "type": "tool_start",
+                "tool": tool.name,
+                "dangerous": tool.dangerous,
+                "network": tool_uses_network(tool, args),
+                "args": _safe_args(args),
+            },
         )
 
     def on_tool_result(tool: Tool, result: str) -> None:
@@ -1102,6 +1112,7 @@ async def agent(req: AgentRequest, request: Request):
         deep_research=req.deep_research,
         available_names=_available_agent_tool_names(req, request, workspace),
         allow_git_network=_is_local_client(_client_host(request)),
+        allow_network=_is_local_client(_client_host(request)) and not _is_device_request(request),
     )
     session_id, session = _register_session(_identity_key(request))
     return StreamingResponse(
@@ -1125,6 +1136,30 @@ async def agent_approve(req: AgentApprovalRequest, request: Request):
                 pending["event"].set()
                 return {"ok": True, "approved": bool(req.approved)}
     raise HTTPException(status_code=404, detail="No pending approval with that id (it may have timed out).")
+
+
+def agent_web_search(request: Request, payload: dict[str, Any] = Body(...)):
+    """Web search for the CLI agent, through the same provider chain as the browser agent (host only)."""
+    _authorize_system(request)
+    if _is_device_request(request) or _device_token(request):
+        raise HTTPException(status_code=403, detail="Agent web search is only available from the host computer.")
+    if network_mode() == "off":
+        raise HTTPException(status_code=403, detail="Agent network access is turned off (TRINAXAI_AGENT_NETWORK=off).")
+    enforce_rate_limit(request, bucket="chat")
+    query = " ".join(str(payload.get("query") or "").split())
+    if not query:
+        raise HTTPException(status_code=422, detail="The query must not be empty.")
+    try:
+        limit = max(1, min(int(payload.get("max_results") or 5), 10))
+    except (TypeError, ValueError):
+        limit = 5
+    from .web_search_service import WebSearchError
+
+    try:
+        results, provider = _search_provider(query, limit)
+    except WebSearchError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"results": results, "provider": provider}
 
 
 async def agent_cancel(req: AgentCancelRequest, request: Request):

@@ -16,6 +16,7 @@ from typing import Any, Iterable
 from urllib.parse import urlencode, urlparse, urlunparse
 
 from trinaxai.errors import ErrorCategory, classify_error
+from trinaxai_agent.web import set_default_search_provider
 from trinaxai_cli.i18n import normalize_lang
 
 try:
@@ -161,6 +162,8 @@ class TrinaxAPIClient:
         )
         self._ollama_clients: dict[str, Any] = {}
         self._prefer_local_https_if_needed()
+        # The in-process agent searches the web through this server (see trinaxai_agent.web).
+        set_default_search_provider(self.web_search_results)
 
     def _resolve_local_ca(self, verify_tls: bool | str) -> bool | str:
         """Return ``True`` or a validated CA path; never disable TLS checks."""
@@ -525,6 +528,20 @@ class TrinaxAPIClient:
                 language=getattr(self, "language", "en"),
             )
         return memories
+
+    # ── Agent web search ──
+    def web_search_results(self, query: str, max_results: int = 5) -> tuple[list[dict[str, str]], str]:
+        """Search the web through the backend's provider chain (the agent's ``web_search`` tool)."""
+        result = self._post("/v1/agent/web-search", {"query": query, "max_results": max_results})
+        rows = result.get("results") if isinstance(result, dict) else None
+        if not isinstance(rows, list):
+            raise TrinaxAPIError(
+                502,
+                "unexpected web-search response from the backend",
+                result,
+                language=getattr(self, "language", "en"),
+            )
+        return [row for row in rows if isinstance(row, dict)], str(result.get("provider") or "")
 
     # ── Research ──
     def research(

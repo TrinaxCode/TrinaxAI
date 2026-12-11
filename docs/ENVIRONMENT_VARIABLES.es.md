@@ -241,6 +241,7 @@ basura.
 | `TRINAXAI_AGENT_HTTP_YOLO` | `0` | Activa autoaprobación HTTP solo con prueba adicional de `agent_yolo`; el acceso remoto normal sigue bloqueado. |
 | `TRINAXAI_AGENT_ALLOW_UNSANDBOXED_COMMANDS` | `0` | Escape explícito de alto riesgo cuando no hay sandbox del sistema. |
 | `TRINAXAI_AGENT_GIT_HOOKS` | `0` | Permite que la herramienta `git` del Agente ejecute los hooks del repositorio (pre-commit, pre-push ...). Desactivado por defecto porque los hooks se ejecutan en el equipo con tus credenciales y pueden redirigirse al workspace (`core.hooksPath`), donde el Agente puede escribir archivos. |
+| `TRINAXAI_AGENT_NETWORK` | `ask` | Acceso a Internet del Agente: `web_search`, `web_fetch` y comandos que instalan paquetes o descargan (npm/pip install, curl, git clone ...). `ask` permite que el modelo lo pida y te pide aprobar cada acción (una por una, nunca "no volver a preguntar"); `--yolo` omite la pregunta solo en el host. `off` lo rechaza todo: las herramientas web desaparecen del agente HTTP y los comandos de red se rechazan antes de preguntar. Cualquier otro valor cuenta como `off`. Los dispositivos emparejados conservan `web_search` (con aprobación) pero nunca obtienen `web_fetch` ni comandos de red. |
 
 Las herramientas resuelven symlinks y rechazan rutas fuera del workspace. En
 los comandos de terminal se ejecutan en un sandbox del sistema sin red donde solo el

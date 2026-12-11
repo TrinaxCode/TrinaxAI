@@ -64,6 +64,7 @@ un peer LAN en localhost. Una credencial inválida nunca se ignora por ser loopb
 |---|---|---|
 | `POST /v1/chat/completions`, `/v1/research` | `chat` + rate limit | Chat e investigación. |
 | `POST /v1/agent`, `/v1/agent/approve`, `/v1/agent/cancel`, `GET /v1/agent/browse` | `agent` (loopback o dispositivo autorizado) | Stream de agente, aprobación/cancelación y raíces registradas. `yolo: true` exige además loopback (`agent_yolo`). |
+| `POST /v1/agent/web-search` | `agent` (solo el host; los dispositivos se rechazan) | Búsqueda web para el agente de terminal mediante la cadena de proveedores configurada. Se rechaza con `TRINAXAI_AGENT_NETWORK=off`. |
 | `GET/POST /v1/voice/*` | `chat` + rate limit | Reconocimiento y síntesis de voz. |
 | `POST /documents/extract` | LAN/VPN o `chat` + rate limit | Extracción temporal sin persistencia. |
 | `GET /v1/sources/*`, `GET /v1/memory/*`, `POST /v1/memory/context`, `GET /v1/stats` | `read_private` | Datos privados indexados y del usuario. |
