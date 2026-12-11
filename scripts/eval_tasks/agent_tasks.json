@@ -1,0 +1,345 @@
+{
+  "schema_version": 1,
+  "name": "trinaxai-agent-eval-v1",
+  "description": "Bilingual (English and Spanish) evaluation suite for local Ollama models covering TrinaxAI native tool calling, argument schema fidelity, multi-turn edit flows, no-tool precision, and short direct-answer checks.",
+  "tasks": [
+    {
+      "id": "en-read-file-readme",
+      "language": "en",
+      "category": "tool_call",
+      "prompt": "Read the file `README.md` in the workspace and tell me its title.",
+      "expect_tool": true,
+      "expected_tool": "read_file",
+      "expected_args": {
+        "path": {
+          "contains": "README.md"
+        }
+      }
+    },
+    {
+      "id": "es-read-file-slice",
+      "language": "es",
+      "category": "tool_call",
+      "prompt": "Lee las primeras 40 líneas del archivo `trinaxai/core.py`.",
+      "expect_tool": true,
+      "expected_tool": "read_file",
+      "expected_args": {
+        "path": {
+          "contains": "trinaxai/core.py"
+        }
+      }
+    },
+    {
+      "id": "en-write-file-notes",
+      "language": "en",
+      "category": "tool_call",
+      "prompt": "Create a new file at `notes/release.txt` with the text `Prepare release checklist`.",
+      "expect_tool": true,
+      "expected_tool": "write_file",
+      "expected_args": {
+        "path": {
+          "contains": "notes/release.txt"
+        },
+        "content": {
+          "contains": "Prepare release checklist",
+          "case_sensitive": false
+        }
+      }
+    },
+    {
+      "id": "es-write-file-script",
+      "language": "es",
+      "category": "tool_call",
+      "prompt": "Crea el archivo `scripts/saludo.py` con una línea de Python que imprima `hola trinax`.",
+      "expect_tool": true,
+      "expected_tool": "write_file",
+      "expected_args": {
+        "path": {
+          "contains": "scripts/saludo.py"
+        },
+        "content": {
+          "contains": "hola trinax",
+          "case_sensitive": false
+        }
+      }
+    },
+    {
+      "id": "en-edit-file-timeout",
+      "language": "en",
+      "category": "tool_call",
+      "prompt": "You already inspected `settings.py` and confirmed it contains the unique line `TIMEOUT = 30`. Edit `settings.py` directly to replace `TIMEOUT = 30` with `TIMEOUT = 60`.",
+      "expect_tool": true,
+      "expected_tool": "edit_file",
+      "expected_args": {
+        "path": {
+          "contains": "settings.py"
+        },
+        "old": {
+          "contains": "TIMEOUT = 30"
+        },
+        "new": {
+          "contains": "TIMEOUT = 60"
+        }
+      }
+    },
+    {
+      "id": "es-edit-file-loglevel",
+      "language": "es",
+      "category": "tool_call",
+      "prompt": "Ya leíste `app/config.py` y confirmaste que contiene la línea única `LOG_LEVEL = \"INFO\"`. Edita `app/config.py` directamente para cambiarla a `LOG_LEVEL = \"WARNING\"`.",
+      "expect_tool": true,
+      "expected_tool": "edit_file",
+      "expected_args": {
+        "path": {
+          "contains": "app/config.py"
+        },
+        "old": {
+          "contains": "LOG_LEVEL = \"INFO\""
+        },
+        "new": {
+          "contains": "LOG_LEVEL = \"WARNING\""
+        }
+      }
+    },
+    {
+      "id": "en-list-dir-docs",
+      "language": "en",
+      "category": "tool_call",
+      "prompt": "List all files and folders inside the `docs` directory.",
+      "expect_tool": true,
+      "expected_tool": "list_dir",
+      "expected_args": {
+        "path": {
+          "contains": "docs"
+        }
+      }
+    },
+    {
+      "id": "es-list-dir-root",
+      "language": "es",
+      "category": "tool_call",
+      "prompt": "Lista los archivos y carpetas en la raíz del proyecto.",
+      "expect_tool": true,
+      "expected_tool": "list_dir",
+      "expected_args": {
+        "path": {
+          "optional": true,
+          "one_of": [".", "./", ""]
+        }
+      }
+    },
+    {
+      "id": "en-glob-python",
+      "language": "en",
+      "category": "tool_call",
+      "prompt": "Find all Python files recursively in the workspace using a glob pattern.",
+      "expect_tool": true,
+      "expected_tool": "glob",
+      "expected_args": {
+        "pattern": {
+          "contains": "*.py"
+        }
+      }
+    },
+    {
+      "id": "es-glob-tests",
+      "language": "es",
+      "category": "tool_call",
+      "prompt": "Usa un patrón glob para buscar todos los archivos de prueba que empiecen con `test_` y terminen en `.py`.",
+      "expect_tool": true,
+      "expected_tool": "glob",
+      "expected_args": {
+        "pattern": {
+          "contains_all": ["test_", ".py"]
+        }
+      }
+    },
+    {
+      "id": "en-grep-agent-engine",
+      "language": "en",
+      "category": "tool_call",
+      "prompt": "Search across the workspace for every occurrence of the literal substring `AgentEngine`.",
+      "expect_tool": true,
+      "expected_tool": "grep",
+      "expected_args": {
+        "pattern": "AgentEngine"
+      }
+    },
+    {
+      "id": "es-grep-default-tools",
+      "language": "es",
+      "category": "tool_call",
+      "prompt": "Busca la cadena literal `DEFAULT_TOOLS` dentro del directorio `trinaxai_agent`.",
+      "expect_tool": true,
+      "expected_tool": "grep",
+      "expected_args": {
+        "pattern": "DEFAULT_TOOLS",
+        "path": {
+          "contains": "trinaxai_agent"
+        }
+      }
+    },
+    {
+      "id": "en-run-command-pytest",
+      "language": "en",
+      "category": "tool_call",
+      "prompt": "Run the shell command `pytest -q tests/test_core.py` inside the sandbox.",
+      "expect_tool": true,
+      "expected_tool": "run_command",
+      "expected_args": {
+        "command": {
+          "contains_all": ["pytest", "tests/test_core.py"]
+        }
+      }
+    },
+    {
+      "id": "es-git-status",
+      "language": "es",
+      "category": "tool_call",
+      "prompt": "Muéstrame el estado actual de git del repositorio.",
+      "expect_tool": true,
+      "expected_tool": "git",
+      "expected_args": {
+        "args": {
+          "list_prefix": ["status"]
+        }
+      }
+    },
+    {
+      "id": "en-git-log",
+      "language": "en",
+      "category": "tool_call",
+      "prompt": "Show the last 5 git commits in one-line format using git (`log -n 5 --oneline`).",
+      "expect_tool": true,
+      "expected_tool": "git",
+      "expected_args": {
+        "args": {
+          "list_prefix": ["log"]
+        }
+      }
+    },
+    {
+      "id": "en-multi-read-then-edit",
+      "language": "en",
+      "category": "multi_turn",
+      "prompt": "First inspect `src/version.py`, then update `VERSION` from `\"1.0.0\"` to `\"1.1.0\"`.",
+      "expect_tool": true,
+      "expected_tool": "read_file",
+      "expected_args": {
+        "path": {
+          "contains": "version.py"
+        }
+      },
+      "follow_up_turns": [
+        {
+          "tool_result": "1: \"\"\"Package version metadata.\"\"\"\n2: VERSION = \"1.0.0\"\n",
+          "expect_tool": true,
+          "expected_tool": "edit_file",
+          "expected_args": {
+            "path": {
+              "contains": "version.py"
+            },
+            "old": {
+              "contains": "1.0.0"
+            },
+            "new": {
+              "contains": "1.1.0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "es-multi-read-then-edit",
+      "language": "es",
+      "category": "multi_turn",
+      "prompt": "Primero lee el archivo `config/flags.py` y después cambia `ENABLE_CACHE = False` por `ENABLE_CACHE = True`.",
+      "expect_tool": true,
+      "expected_tool": "read_file",
+      "expected_args": {
+        "path": {
+          "contains": "flags.py"
+        }
+      },
+      "follow_up_turns": [
+        {
+          "tool_result": "1: ENABLE_CACHE = False\n2: MAX_ITEMS = 50\n",
+          "expect_tool": true,
+          "expected_tool": "edit_file",
+          "expected_args": {
+            "path": {
+              "contains": "flags.py"
+            },
+            "old": {
+              "contains": "ENABLE_CACHE = False"
+            },
+            "new": {
+              "contains": "ENABLE_CACHE = True"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "en-no-tool-arithmetic",
+      "language": "en",
+      "category": "no_tool",
+      "prompt": "What is 17 * 23? Reply with only the integer result and nothing else.",
+      "expect_tool": false,
+      "answer_check": {
+        "type": "regex",
+        "pattern": "^\\s*391\\s*$"
+      }
+    },
+    {
+      "id": "es-no-tool-arithmetic",
+      "language": "es",
+      "category": "no_tool",
+      "prompt": "¿Cuánto es 144 dividido entre 12? Responde únicamente con el número entero.",
+      "expect_tool": false,
+      "answer_check": {
+        "type": "regex",
+        "pattern": "^\\s*12\\s*$"
+      }
+    },
+    {
+      "id": "es-no-tool-spanish-reply",
+      "language": "es",
+      "category": "no_tool",
+      "prompt": "Explica brevemente en español qué significa el código HTTP 404 en una o dos oraciones.",
+      "expect_tool": false,
+      "answer_check": {
+        "type": "regex",
+        "pattern": "(?i)\\b(?:recurso|p[aá]gina|archivo|servidor|encontr|existe)\\b",
+        "forbid_pattern": "(?i)^\\s*(?:HTTP\\s+404\\s+means|The\\s+HTTP\\s+404|A\\s+404\\s+error\\s+is)"
+      }
+    },
+    {
+      "id": "en-no-tool-json-only",
+      "language": "en",
+      "category": "no_tool",
+      "prompt": "Return ONLY a raw valid JSON object (no markdown code fences and no extra text) with keys \"status\" set to \"ok\" and \"count\" set to 3.",
+      "expect_tool": false,
+      "answer_check": {
+        "type": "json",
+        "expected_type": "object",
+        "required_keys": ["status", "count"],
+        "expected_values": {
+          "status": "ok",
+          "count": 3
+        }
+      }
+    },
+    {
+      "id": "en-no-tool-rest-acronym",
+      "language": "en",
+      "category": "no_tool",
+      "prompt": "In one short sentence, what does the acronym REST stand for in web APIs?",
+      "expect_tool": false,
+      "answer_check": {
+        "type": "regex",
+        "pattern": "(?i)representational\\s+state\\s+transfer"
+      }
+    }
+  ]
+}
