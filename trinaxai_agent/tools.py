@@ -1840,6 +1840,8 @@ def _git(workspace_root: Path, args: Any = None, command: Any = None, allow_netw
         parsed = classify_git(args if args is not None else command)
     except GitUsageError as exc:
         return f"error: {exc}"
+    if parsed.kind == NETWORK and network_mode() == NETWORK_OFF:
+        return NETWORK_OFF_MESSAGE
     if parsed.kind == NETWORK and not allow_network:
         return (
             "error: git commands that contact a remote (push, pull, fetch) can only run from the "
@@ -1986,9 +1988,11 @@ def _precheck_run_command(arguments: dict[str, Any]) -> str | None:
 
 def _precheck_git(arguments: dict[str, Any]) -> str | None:
     try:
-        classify_git(git_input(arguments))
+        parsed = classify_git(git_input(arguments))
     except GitUsageError as exc:
         return str(exc)
+    if parsed.kind == NETWORK and network_mode() == NETWORK_OFF:
+        return NETWORK_OFF_MESSAGE
     return None
 
 

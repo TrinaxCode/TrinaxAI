@@ -416,3 +416,18 @@ def test_results_approvals_and_titles_never_show_url_secrets(tmp_path: Path) -> 
     renderer.preview(_tools_by_name()["web_fetch"], {"url": secret_url})
     assert ui.code.call_args.args[0] == "https://***@a.test/p?token=***&q=1"
     assert "abc" not in agent_ui.tool_title(_tools_by_name()["web_fetch"], {"url": secret_url})
+
+
+def test_percent_encoded_secret_names_are_redacted() -> None:
+    from trinaxai_agent.web import redact_url
+
+    assert "demo" not in redact_url("https://example.com/?%74oken=demo&api%5Fkey=demo")
+
+
+def test_git_remote_commands_obey_the_network_off_switch(tmp_path, monkeypatch) -> None:
+    from trinaxai_agent import tools as agent_tools
+
+    monkeypatch.setenv("TRINAXAI_AGENT_NETWORK", "off")
+    assert agent_tools._precheck_git({"command": "fetch origin"}) == agent_tools.NETWORK_OFF_MESSAGE
+    assert agent_tools._git(tmp_path, command="fetch origin", allow_network=True) == agent_tools.NETWORK_OFF_MESSAGE
+    assert agent_tools._precheck_git({"command": "status"}) is None

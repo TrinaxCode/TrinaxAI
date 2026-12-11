@@ -734,7 +734,8 @@ class AgentRenderer:
             label = f"git {label}" if rule.startswith("git:") else label
             options.append(("always", text("perm_always_rule", lang, rule=label)))
         options.append(("no", text("perm_no", lang)))
-        action = f"{tool.name} ({network_label(lang)})" if tool_uses_network(tool, args) else tool.name
+        # The destination is part of the prompt so a quiet run, which skips the preview, still shows it.
+        action = f"{tool_title(tool, args)} ({network_label(lang)})" if tool_uses_network(tool, args) else tool.name
         choice = self.ui.choose(text("perm_title", lang, action=action), options, default=0)
         if choice == "always":
             self.policy.remember(tool, args)

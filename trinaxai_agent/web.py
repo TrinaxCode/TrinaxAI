@@ -26,7 +26,7 @@ import threading
 import time
 from html.parser import HTMLParser
 from typing import Any, Callable, Iterator
-from urllib.parse import quote, urljoin, urlsplit, urlunsplit
+from urllib.parse import quote, unquote_plus, urljoin, urlsplit, urlunsplit
 
 WEB_SEARCH = "web_search"
 WEB_FETCH = "web_fetch"
@@ -109,7 +109,7 @@ _REDACTED = "***"
 
 
 def _is_sensitive_key(raw_key: str) -> bool:
-    key = raw_key.strip().casefold().replace("-", "_")
+    key = unquote_plus(raw_key).strip().casefold().replace("-", "_")
     return key in _SENSITIVE_QUERY_KEYS or key.endswith(_SENSITIVE_KEY_SUFFIXES)
 
 
