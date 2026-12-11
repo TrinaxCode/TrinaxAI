@@ -20,6 +20,10 @@ All notable changes to TrinaxAI are documented here. This project follows the
 
 - Updated local models per hardware profile and added the `128gb` workstation tier. Opt-in cloud models are explicitly labeled as remote.
 - The index records its embedding model and dimension. If either changes, vector search is blocked until `trinaxai index <folder>` rebuilds the derived vectors.
+- Added a full-screen terminal interface (`trinaxai` opens it; `--classic` keeps the line-based chat) with a streaming transcript, `/` commands, `@` file completion, approval dialogs and session resume.
+- The agent can search the web, read pages and use the network (package installs, downloads). Every network action asks for approval first; `TRINAXAI_AGENT_NETWORK=off` disables it. Arguments the model sends that a tool does not declare are dropped before they reach the handler.
+- Call mode and speech-to-text work on macOS: speech dependencies install by default, Apple Silicon uses `mlx-whisper`, and `trinaxai doctor` reports the voice setup.
+- Added reproducible recordings of the web app and the terminal in English and Spanish (`docs/RECORDING.md`).
 
 ## [1.5.2] — 2026-12-05
 

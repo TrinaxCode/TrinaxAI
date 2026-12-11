@@ -20,6 +20,10 @@ el formato de [Keep a Changelog](https://keepachangelog.com/).
 
 - Se actualizan los modelos locales de cada perfil y se agrega `128gb` para estaciones de trabajo. Los modelos en la nube requieren una selección explícita y se identifican como remotos.
 - El índice registra el modelo y la dimensión de sus embeddings. Si cambian, se bloquea la búsqueda vectorial hasta que `trinaxai index <carpeta>` regenere los vectores derivados.
+- Se añadió una interfaz de terminal a pantalla completa (`trinaxai` la abre; `--classic` mantiene el chat de líneas) con transcripción en streaming, comandos `/`, autocompletado de archivos con `@`, diálogos de aprobación y reanudación de sesiones.
+- El agente puede buscar en la web, leer páginas y usar la red (instalar paquetes, descargar). Cada acción de red pide aprobación antes; `TRINAXAI_AGENT_NETWORK=off` la desactiva. Los argumentos que el modelo envía y que una herramienta no declara se descartan antes de llegar al manejador.
+- El modo llamada y el reconocimiento de voz funcionan en macOS: las dependencias de voz se instalan por defecto, Apple Silicon usa `mlx-whisper` y `trinaxai doctor` informa de la configuración de voz.
+- Se añadieron grabaciones reproducibles de la app web y de la terminal en inglés y español (`docs/RECORDING.es.md`).
 
 ## [1.5.2] — 2026-12-05
 
