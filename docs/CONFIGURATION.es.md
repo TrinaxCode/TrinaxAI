@@ -45,7 +45,7 @@ reúne todas las variables `TRINAXAI_*` y `VITE_TRINAXAI_*` admitidas.
 | Red | `TRINAXAI_HOST`, `TRINAXAI_PORT`, `TRINAXAI_RAG_HTTPS`, `TRINAXAI_CORS_ORIGINS` |
 | Seguridad | Credenciales admin/de dispositivo, registro y secreto de pairing, HMAC del gateway, raíces y aislamiento del agente, límites de tasa y escapes inseguros |
 | Proxy PWA | Destinos loopback, allowlist y límite de tasa de Ollama, lock/cola de inferencia compartidos, bases y modelos `VITE_TRINAXAI_*` |
-| Voz | `TRINAXAI_VOICE_STT_MODEL`, dispositivo/tipo de cómputo de faster-whisper, motor TTS, límites de audio/texto |
+| Voz | `TRINAXAI_VOICE_STT_BACKEND`, `TRINAXAI_VOICE_STT_MODEL`, `TRINAXAI_VOICE_MLX_MODEL`, dispositivo/tipo de cómputo de faster-whisper, motor TTS, límites de audio/texto |
 
 ## Perfil y rendimiento
 
@@ -306,14 +306,25 @@ compatible, falla cerrado salvo el opt-in explícito anterior.
 
 | Variable | Predeterminado | Uso |
 |---|---:|---|
-| `TRINAXAI_VOICE_STT_MODEL` | `base` | Modelo local de Whisper. |
-| `TRINAXAI_VOICE_DEVICE` | `auto` | Device de `faster-whisper`, por ejemplo `cpu`/`cuda`. |
-| `TRINAXAI_VOICE_COMPUTE_TYPE` | `default` | Tipo de cómputo compatible con el device. |
-| `TRINAXAI_VOICE_TTS_ENGINE` | autodetección | Fuerza backend TTS disponible. |
+| `TRINAXAI_INSTALL_VOICE` | `1` | Lo escribe el instalador: `0` tras `--no-voice`. `trinaxai update` instala voz solo si no es `0`; usa `TRINAXAI_INSTALL_VOICE=1` en una actualización para añadirla. |
+| `TRINAXAI_VOICE_STT_BACKEND` | `auto` | `auto` prefiere `mlx-whisper` en Apple Silicon y usa `faster-whisper` en el resto; `faster-whisper` lo fuerza en todas partes. |
+| `TRINAXAI_VOICE_STT_MODEL` | `base` | Modelo local de Whisper para faster-whisper (`tiny`, `base`, `small`, `medium`, `large-v3`, `large-v3-turbo`). Si se define, MLX usa el mismo tamaño. |
+| `TRINAXAI_VOICE_MLX_MODEL` | según el perfil | Modelo MLX (repositorio de Hugging Face o carpeta local). Por perfil: `8gb` → `whisper-base-mlx`, `16gb` → `whisper-small-mlx`, `32gb`/`64gb` → `whisper-large-v3-turbo`. |
+| `TRINAXAI_VOICE_LOAD_TIMEOUT` | `45` | Segundos que una petición espera a la primera descarga/carga del modelo. Las descargas más largas continúan en segundo plano y la petición recibe `503` con `Retry-After`. |
+| `TRINAXAI_VOICE_DEVICE` | `auto` (`cpu` en Apple Silicon) | Device de `faster-whisper`, por ejemplo `cpu`/`cuda`. |
+| `TRINAXAI_VOICE_COMPUTE_TYPE` | `default` (`int8` en Apple Silicon) | Tipo de cómputo compatible con el device. |
+| `TRINAXAI_VOICE_TTS_ENGINE` | autodetección | Fuerza backend TTS disponible (`piper`, `coqui`, `say`, `pyttsx3`). |
 | `TRINAXAI_VOICE_MAX_AUDIO_BYTES` | 30 MiB | Máximo de audio STT. |
 | `TRINAXAI_VOICE_TTS_MAX_CHARS` | `1200` | Máximo de texto TTS. |
 | `TRINAXAI_VOICE_RATE_LIMIT_PER_MINUTE` | `30` | Reservado por la configuración de voz. |
 | `TRINAXAI_PIPER_MODEL` | vacío | Ruta explícita a un modelo Piper. |
+
+Las dependencias de voz se instalan por defecto con `install.sh`, `install.ps1`,
+`update.sh` y `update.ps1` desde `requirements-voice.lock` (con hashes; se
+regenera con el comando de `requirements-voice.txt`). Desactívalas con
+`trinaxai setup --no-voice`. Los modelos se descargan al primer uso en
+`storage/whisper` (faster-whisper) o `storage/whisper-mlx` (MLX). macOS habla con
+`say`; Linux y Windows usan `pyttsx3`.
 
 ## Valores comunes
 

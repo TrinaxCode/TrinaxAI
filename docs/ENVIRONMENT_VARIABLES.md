@@ -231,6 +231,9 @@ garbage.
 | Variable | Default | Purpose |
 |---|---|---|
 | `TRINAXAI_VOICE_STT_MODEL` | `base` | Whisper model used for local speech-to-text. |
+| `TRINAXAI_VOICE_STT_BACKEND` | `auto` | Speech-to-text backend: `auto` (mlx-whisper on Apple Silicon when importable, otherwise faster-whisper), `mlx-whisper`, or `faster-whisper`. |
+| `TRINAXAI_VOICE_MLX_MODEL` | size-derived | Hugging Face model repository used by the mlx-whisper backend (Apple Silicon). |
+| `TRINAXAI_VOICE_LOAD_TIMEOUT` | see code default | Seconds a request waits for the speech model to load or download before answering `503` with a retry message. |
 | `TRINAXAI_VOICE_DEVICE` | `auto` | `faster-whisper` execution device, for example `cpu` or `cuda`. |
 | `TRINAXAI_VOICE_COMPUTE_TYPE` | `default` | `faster-whisper` compute type. Use only a value supported by the selected device/runtime. |
 | `TRINAXAI_VOICE_TTS_ENGINE` | auto-detected | Forces a supported local text-to-speech backend. |
@@ -296,6 +299,7 @@ runtime.
 | `TRINAXAI_NONINTERACTIVE` | `0` | Suppresses optional prompts when enabled. |
 | `TRINAXAI_INSTALL_MODELS` | `1` | Downloads configured models during installation. When `0`, model downloads and readiness checks are deferred. |
 | `TRINAXAI_INSTALL_VISION` | `1` | Compatibility switch; vision models now download on first image analysis instead of during installation. |
+| `TRINAXAI_INSTALL_VOICE` | `1` | Installs the hashed voice dependencies (`requirements-voice.lock`) during install and update. `0` (same as `--no-voice`) skips them and is remembered for later updates; `trinaxai doctor` then reports voice as skipped. A voice install failure only warns. |
 | `TRINAXAI_ENABLE_AUTOSTART` | `1` | Enables boot/login autostart during installation. |
 | `TRINAXAI_ENABLE_AUTO_UPDATE` | `1` | Installs the scheduled **check-only** release-availability task; it does not modify the installation. |
 | `TRINAXAI_START_NOW` | `1` | Starts and verifies TrinaxAI when installation completes. When `0`, installation finishes prepared but not running. |

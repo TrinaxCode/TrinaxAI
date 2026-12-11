@@ -80,6 +80,11 @@ tr_text_es() {
       'Restart TrinaxAI after the update?') echo '¿Reiniciar TrinaxAI después de actualizar?' ;;
       'Run public readiness audit after updating?') echo '¿Ejecutar la auditoría pública de preparación después de actualizar?' ;;
       'Python environment refreshed') echo 'Entorno Python actualizado' ;;
+      'Would install the voice dependencies (speech-to-text, call mode)') echo 'Se instalarían las dependencias de voz (dictado y modo llamada)' ;;
+      'Voice dependencies skipped (TRINAXAI_INSTALL_VOICE=0). Add them with: TRINAXAI_INSTALL_VOICE=1 trinaxai update') echo 'Dependencias de voz omitidas (TRINAXAI_INSTALL_VOICE=0). Añádelas con: TRINAXAI_INSTALL_VOICE=1 trinaxai update' ;;
+      'Voice dependencies installed (speech-to-text and call mode)') echo 'Dependencias de voz instaladas (dictado y modo llamada)' ;;
+      'Voice dependencies could not be installed; text chat still works. Retry with: trinaxai update (trinaxai doctor shows the voice status)') echo 'No se pudieron instalar las dependencias de voz; el chat de texto sigue funcionando. Reintenta con: trinaxai update (trinaxai doctor muestra el estado de la voz)' ;;
+      'requirements-voice.lock not found; voice dependencies were not installed') echo 'No se encontró requirements-voice.lock; no se instalaron las dependencias de voz' ;;
       'PWA dependencies installed and production build created') echo 'Dependencias PWA instaladas y compilación de producción creada' ;;
       'Using dedicated npm cache:'*) echo "Usando caché de npm dedicado:${1#Using dedicated npm cache:}" ;;
       'Configured npm cache is a symbolic link; using a temporary cache.') echo 'El caché de npm configurado es un enlace simbólico; se usará un caché temporal.' ;;
@@ -378,6 +383,13 @@ if [ "$DRY_RUN" = "1" ]; then
   print_info "Would create a backup of runtime configuration and data"
   print_step "Python Dependencies"
   print_info "Would refresh pip, requirements, and the editable CLI"
+  # An install made with --no-voice saved TRINAXAI_INSTALL_VOICE=0; the environment can override it.
+  voice_choice="${TRINAXAI_INSTALL_VOICE:-$(awk -F= '$1 == "TRINAXAI_INSTALL_VOICE" { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print; exit }' .env 2>/dev/null || true)}"
+  if [ "$voice_choice" = "0" ]; then
+    print_info "Voice dependencies skipped (TRINAXAI_INSTALL_VOICE=0). Add them with: TRINAXAI_INSTALL_VOICE=1 trinaxai update"
+  else
+    print_info "Would install the voice dependencies (speech-to-text, call mode)"
+  fi
   print_step "Web App"
   print_info "Would run npm ci and npm run build"
   print_step "Ollama Models"
@@ -530,6 +542,25 @@ add_unique_model() {
     *" $model "*) ;;
     *) MODELS+=("$model");;
   esac
+}
+
+# Adds voice (speech-to-text + call mode) to installs that lack it, unless the install opted out with
+# --no-voice (TRINAXAI_INSTALL_VOICE=0 in .env). A failure leaves voice unavailable, never the update.
+update_voice_dependencies() {
+  local wanted="${TRINAXAI_INSTALL_VOICE:-$(env_value TRINAXAI_INSTALL_VOICE)}"
+  if [ "$wanted" = "0" ]; then
+    print_info "Voice dependencies skipped (TRINAXAI_INSTALL_VOICE=0). Add them with: TRINAXAI_INSTALL_VOICE=1 trinaxai update"
+    return 0
+  fi
+  if [ ! -f requirements-voice.lock ]; then
+    print_warn "requirements-voice.lock not found; voice dependencies were not installed"
+    return 0
+  fi
+  if "${PYTHON_CMD[@]}" -m pip install --require-hashes --no-deps -r requirements-voice.lock; then
+    print_ok "Voice dependencies installed (speech-to-text and call mode)"
+  else
+    print_warn "Voice dependencies could not be installed; text chat still works. Retry with: trinaxai update (trinaxai doctor shows the voice status)"
+  fi
 }
 
 configured_models() {
@@ -793,6 +824,7 @@ else
   "${PYTHON_CMD[@]}" -m pip install -r requirements.txt
 fi
 "${PYTHON_CMD[@]}" -m pip install -e .
+update_voice_dependencies
 print_ok "Python environment refreshed"
 
 if [ -f "$ROOT/scripts/generate_continue_config.py" ]; then

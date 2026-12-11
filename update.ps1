@@ -416,6 +416,7 @@ if ($DryRun) {
   Write-Info (T "Would create a backup of runtime configuration and data" "Se crearía una copia de la configuración y los datos de ejecución")
   Write-Step (T "Python Dependencies" "Dependencias de Python")
   Write-Info (T "Would refresh pip, requirements, and the editable CLI" "Se actualizarían pip, requirements y la CLI editable")
+  Write-Info (T "Would install the voice dependencies (speech-to-text, call mode) unless TRINAXAI_INSTALL_VOICE=0" "Se instalarían las dependencias de voz (dictado y modo llamada) salvo con TRINAXAI_INSTALL_VOICE=0")
   Write-Step (T "Web App" "Aplicación web")
   Write-Info (T "Would run npm ci and npm run build" "Se ejecutarían npm ci y npm run build")
   Write-Step (T "Ollama Models" "Modelos de Ollama")
@@ -543,6 +544,19 @@ if ($RequirementsFile -eq "requirements.lock") {
   Invoke-Python @("-m", "pip", "install", "-r", $RequirementsFile)
 }
 Invoke-Python @("-m", "pip", "install", "-e", ".")
+# Adds voice (speech-to-text + call mode) to installs that lack it, unless the install opted out with
+# -NoVoice (TRINAXAI_INSTALL_VOICE=0 in .env). A failure leaves voice unavailable, never the update.
+$VoiceChoice = if ($env:TRINAXAI_INSTALL_VOICE) { $env:TRINAXAI_INSTALL_VOICE } else { Read-EnvValue "TRINAXAI_INSTALL_VOICE" }
+if ($VoiceChoice -eq "0") {
+  Write-Info (T "Voice dependencies skipped (TRINAXAI_INSTALL_VOICE=0). Add them with: `$env:TRINAXAI_INSTALL_VOICE='1'; trinaxai update" "Dependencias de voz omitidas (TRINAXAI_INSTALL_VOICE=0). Añádelas con: `$env:TRINAXAI_INSTALL_VOICE='1'; trinaxai update")
+} elseif (Test-Path "requirements-voice.lock") {
+  try {
+    Invoke-Python @("-m", "pip", "install", "--require-hashes", "--no-deps", "-r", "requirements-voice.lock")
+    Write-Ok (T "Voice dependencies installed (speech-to-text and call mode)" "Dependencias de voz instaladas (dictado y modo llamada)")
+  } catch {
+    Write-Warn (T "Voice dependencies could not be installed; text chat still works. Retry with: trinaxai update (trinaxai doctor shows the voice status)" "No se pudieron instalar las dependencias de voz; el chat de texto sigue funcionando. Reintenta con: trinaxai update (trinaxai doctor muestra el estado de la voz)")
+  }
+}
 Write-Ok (T "Python dependencies updated" "Dependencias de Python actualizadas")
 if (Test-Path "scripts\generate_continue_config.py") {
   Invoke-Python @((Join-Path $Repo "scripts\generate_continue_config.py"), "--root", $Repo, "--install-user-config")

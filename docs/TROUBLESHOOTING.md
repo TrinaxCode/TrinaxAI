@@ -135,8 +135,21 @@ The canonical profiles are `8gb`, `16gb`, `32gb`, and `64gb`. Legacy `max` and
   `agent` permission, and it still confirms every dangerous action; auto-approve
   (YOLO) and shell administration of the host stay localhost-only.
 - Voice availability depends on browser permissions, local audio hardware, and
-  optional Python extras. Check `GET /v1/voice/capabilities` before debugging
-  STT/TTS; a `501` means the local engine is not installed or available.
+  the voice dependencies. Run `trinaxai doctor`: its **Voice** row names the
+  speech-to-text backend (`mlx-whisper`, `faster-whisper` or `missing`), the
+  text-to-speech backend (`say`, `pyttsx3` or `missing`) and the fix.
+
+#### Voice
+
+| Symptom | Check | Action |
+|---|---|---|
+| "Local speech recognition is not installed" / `POST /v1/voice/stt` returns `501` | `trinaxai doctor` → Voice shows `STT missing` | Run `trinaxai update` (or `trinaxai setup` and choose repair). If the install used `--no-voice`, run `TRINAXAI_INSTALL_VOICE=1 trinaxai update`. Chrome and Safari keep call mode working with their own recognizer meanwhile. |
+| "The speech recognition model is still downloading" / `503` | First use after install; `storage/whisper*` growing | Wait and talk again; the download continues in the background. Raise `TRINAXAI_VOICE_LOAD_TIMEOUT` on slow connections. |
+| Voice install warned during setup or update | The `[!] Voice dependencies could not be installed` line | Text chat is unaffected. Fix the network or disk issue and run `trinaxai update`. By hand: `.venv/bin/python -m pip install --require-hashes --no-deps -r requirements-voice.lock`. |
+| Safari: dictation fails at once | Siri/Dictation is off (`service-not-allowed`) | TrinaxAI switches to the local transcriber; install voice as above, or enable Dictation in System Settings → Keyboard. |
+| Microphone blocked or missing | Browser site permission and System Settings → Privacy & Security → Microphone | Allow the browser, then start the call again. TrinaxAI stops instead of retrying. |
+| Replies are not spoken in call mode | `trinaxai doctor` → Voice shows `TTS missing` | macOS uses the built-in `say`; on Linux install `espeak-ng` for `pyttsx3`. Start the call with a click or tap so the browser allows audio. |
+| Call mode cuts every turn after about 8 seconds | Browser console: `AudioContext` suspended | Start the call with a click or tap: the microphone analyser is unlocked by that gesture. |
 
 ### Storage and recovery
 

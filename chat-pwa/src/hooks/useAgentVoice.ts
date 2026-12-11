@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import { detectBackendVoice, detectSpeechRecognition, transcribeAudio } from '../services/voice';
-import { startAudioRecorder, type AudioRecorder } from '../utils/audioRecorder';
+import { detectBackendVoice, detectSpeechRecognition, isSttUnavailable, sttUnavailableMessage, transcribeAudio } from '../services/voice';
+import { releaseAudioCapture, startAudioRecorder, unlockAudioCapture, type AudioRecorder } from '../utils/audioRecorder';
 import type { Translate } from '../components/chat/types';
 
 interface UseAgentVoiceOptions {
@@ -35,6 +35,9 @@ export function useAgentVoice({ inputRef, lang, setInput, setImageError, t }: Us
   const startDictationRef = useRef<() => void>(() => undefined);
   // Set once the native recognizer proves unusable, so this session records and transcribes locally.
   const forceBackendRef = useRef(false);
+  // Set when the local transcriber answers 501/503, so the native recognizer stays in charge.
+  const backendDownRef = useRef(false);
+  const nativeBlockedRef = useRef(false);
 
   const cancelDictation = useCallback(() => {
     manualDictationRef.current = false;
@@ -51,6 +54,7 @@ export function useAgentVoice({ inputRef, lang, setInput, setImageError, t }: Us
     backendTranscriptionAbortRef.current?.abort();
     backendTranscriptionAbortRef.current = null;
     setListening(false);
+    releaseAudioCapture();
   }, []);
 
   const queueDictationRestart = useCallback((delay = 500) => {
@@ -96,9 +100,10 @@ export function useAgentVoice({ inputRef, lang, setInput, setImageError, t }: Us
         const error = String(event?.error || 'unknown');
         // Safari without Dictation/Siri, an offline Chrome or an unsupported locale cannot use the
         // native service; the recorder plus local transcription still works.
-        if (['network', 'service-not-allowed', 'language-not-supported'].includes(error) && detectBackendVoice()) {
+        if (['network', 'service-not-allowed', 'language-not-supported'].includes(error) && detectBackendVoice() && !backendDownRef.current) {
           stopAfterError = true;
           forceBackendRef.current = true;
+          if (error !== 'network') nativeBlockedRef.current = true;
           recognitionRunRef.current += 1;
           try { recognition.abort(); } catch { /* recognition already ended */ }
           recognitionRef.current = null;
@@ -157,11 +162,24 @@ export function useAgentVoice({ inputRef, lang, setInput, setImageError, t }: Us
             if (text.trim()) setInput((previous) => `${previous ? `${previous} ` : ''}${text.trim()}`);
             inputRef.current?.focus();
             queueDictationRestart();
-          } catch {
-            if (!transcriptionController.signal.aborted && runId === recorderRunRef.current && manualDictationRef.current) {
-              setImageError(t('voiceRecognitionFailed'));
-              queueDictationRestart(1200);
+          } catch (error) {
+            if (transcriptionController.signal.aborted || runId !== recorderRunRef.current || !manualDictationRef.current) return;
+            if (isSttUnavailable(error)) {
+              setImageError(sttUnavailableMessage(t, error.status));
+              if (voiceSupported && !nativeBlockedRef.current) {
+                // Chrome and Safari can still recognize speech themselves.
+                backendDownRef.current = true;
+                forceBackendRef.current = false;
+                startDictationRef.current();
+              } else if (error.status === 503) {
+                queueDictationRestart(3000);
+              } else {
+                manualDictationRef.current = false;
+              }
+              return;
             }
+            setImageError(t('voiceRecognitionFailed'));
+            queueDictationRestart(1200);
           } finally {
             if (backendTranscriptionAbortRef.current === transcriptionController) backendTranscriptionAbortRef.current = null;
           }
@@ -216,6 +234,8 @@ export function useAgentVoice({ inputRef, lang, setInput, setImageError, t }: Us
         return;
       }
       manualDictationRef.current = true;
+      // Inside the click: lets later recordings keep silence detection on Safari.
+      unlockAudioCapture();
       void startDictation();
     }
   }, [cancelDictation, listening, secureVoiceContext, setImageError, startDictation, t]);

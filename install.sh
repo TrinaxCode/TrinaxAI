@@ -93,6 +93,11 @@ tr_text_es() {
       'Start TrinaxAI when finished') echo 'Iniciar TrinaxAI al terminar' ;;
       'Start with your computer') echo 'Iniciar con tu equipo' ;;
       'Weekly update check') echo 'Comprobación semanal de actualizaciones' ;;
+      'Install voice (speech-to-text, call mode)') echo 'Instalar voz (dictado y modo llamada)' ;;
+      'Voice dependencies installed (speech-to-text and call mode)') echo 'Dependencias de voz instaladas (dictado y modo llamada)' ;;
+      'Voice dependencies could not be installed; text chat still works. Retry with: trinaxai update (trinaxai doctor shows the voice status)') echo 'No se pudieron instalar las dependencias de voz; el chat de texto sigue funcionando. Reintenta con: trinaxai update (trinaxai doctor muestra el estado de la voz)' ;;
+      'Voice dependencies skipped (--no-voice). Add them later with: TRINAXAI_INSTALL_VOICE=1 trinaxai update') echo 'Dependencias de voz omitidas (--no-voice). Añádelas más tarde con: TRINAXAI_INSTALL_VOICE=1 trinaxai update' ;;
+      'requirements-voice.lock not found; voice dependencies were not installed') echo 'No se encontró requirements-voice.lock; no se instalaron las dependencias de voz' ;;
       'Allow other devices on your home or local network to open TrinaxAI? Each device must be paired with a one-time code. Choose N to keep TrinaxAI on this computer only.') echo '¿Permitir que otros dispositivos de tu red doméstica o local abran TrinaxAI? Cada dispositivo debe emparejarse con un código de un solo uso. Elige N para usar TrinaxAI solo en este equipo.' ;;
       'Host administration always stays on this computer, whatever you choose.') echo 'La administración del equipo siempre queda en este equipo, elijas lo que elijas.' ;;
       'Access from other devices') echo 'Acceso desde otros dispositivos' ;;
@@ -372,6 +377,7 @@ $(tr_text usage):
   ./install.sh --non-interactive  $(tr_text automatic)
   ./install.sh --no-models     $(tr_text skip_models)
   ./install.sh --no-vision     Flag de compatibilidad; visión se descarga al usarla
+  ./install.sh --no-voice      No instalar la voz (dictado y modo llamada)
   ./install.sh --no-autostart  No activar el arranque automático
   ./install.sh --no-auto-update No activar la actualización semanal automática
   ./install.sh --no-start      No iniciar TrinaxAI después de instalar
@@ -395,7 +401,7 @@ Qué hace:
   9. Activa una comprobación semanal segura de GitHub
 
 Variables adicionales: TRINAXAI_PROFILE, TRINAXAI_INTERACTIVE, TRINAXAI_NONINTERACTIVE,
-TRINAXAI_INSTALL_MODELS, TRINAXAI_INSTALL_VISION, TRINAXAI_ENABLE_AUTOSTART,
+TRINAXAI_INSTALL_MODELS, TRINAXAI_INSTALL_VISION, TRINAXAI_INSTALL_VOICE, TRINAXAI_ENABLE_AUTOSTART,
 TRINAXAI_ENABLE_AUTO_UPDATE, TRINAXAI_START_NOW, TRINAXAI_LAN_ACCESS, TRINAXAI_ALLOW_LAN_SYSTEM (obsoleta e ignorada),
 TRINAXAI_ADMIN_TOKEN, TRINAXAI_HOME y TRINAXAI_LANG.
 EOF
@@ -409,6 +415,7 @@ $(tr_text usage):
   ./install.sh --non-interactive  $(tr_text automatic)
   ./install.sh --no-models     $(tr_text skip_models)
   ./install.sh --no-vision     Compatibility flag; vision downloads on first use
+  ./install.sh --no-voice      Do not install voice (speech-to-text and call mode)
   ./install.sh --no-autostart  Do not enable boot autostart
   ./install.sh --no-auto-update Do not enable the weekly automatic update
   ./install.sh --no-start      Do not start TrinaxAI after install
@@ -432,7 +439,7 @@ What it does:
   9. Enables a safe weekly GitHub update check
 
 Additional variables: TRINAXAI_PROFILE, TRINAXAI_INTERACTIVE, TRINAXAI_NONINTERACTIVE,
-TRINAXAI_INSTALL_MODELS, TRINAXAI_INSTALL_VISION, TRINAXAI_ENABLE_AUTOSTART,
+TRINAXAI_INSTALL_MODELS, TRINAXAI_INSTALL_VISION, TRINAXAI_INSTALL_VOICE, TRINAXAI_ENABLE_AUTOSTART,
 TRINAXAI_ENABLE_AUTO_UPDATE, TRINAXAI_START_NOW, TRINAXAI_LAN_ACCESS, TRINAXAI_ALLOW_LAN_SYSTEM (deprecated and ignored),
 TRINAXAI_ADMIN_TOKEN, TRINAXAI_HOME, TRINAXAI_NPM_CACHE and TRINAXAI_LANG.
 EOF
@@ -447,6 +454,8 @@ if [ "$NONINTERACTIVE" = "1" ]; then
 fi
 INSTALL_MODELS="${TRINAXAI_INSTALL_MODELS:-1}"
 INSTALL_VISION="${TRINAXAI_INSTALL_VISION:-1}"
+# Empty means "not decided": keep the choice saved in .env, otherwise install voice.
+INSTALL_VOICE="${TRINAXAI_INSTALL_VOICE:-}"
 ENABLE_AUTOSTART="${TRINAXAI_ENABLE_AUTOSTART:-1}"
 ENABLE_AUTO_UPDATE="${TRINAXAI_ENABLE_AUTO_UPDATE:-1}"
 # Empty means "not decided": ask when interactive, otherwise keep this computer only.
@@ -471,6 +480,7 @@ while [ "$#" -gt 0 ]; do
     --non-interactive|--yes|-y) INTERACTIVE=0; NONINTERACTIVE=1;;
     --no-models) INSTALL_MODELS=0; INSTALL_VISION=0;;
     --no-vision) INSTALL_VISION=0;;
+    --no-voice) INSTALL_VOICE=0;;
     --no-autostart) ENABLE_AUTOSTART=0;;
     --no-auto-update) ENABLE_AUTO_UPDATE=0;;
     --no-start) START_NOW=0;;
@@ -776,6 +786,7 @@ print_plan() {
   echo "  $(tr_text 'Start TrinaxAI when finished'): $(yes_no_label "$START_NOW")"
   echo "  $(tr_text 'Start with your computer'): $(yes_no_label "$([ "$START_NOW" = "1" ] && echo "$ENABLE_AUTOSTART" || echo 0)")"
   echo "  $(tr_text 'Weekly update check'): $(yes_no_label "$ENABLE_AUTO_UPDATE")"
+  echo "  $(tr_text 'Install voice (speech-to-text, call mode)'): $(yes_no_label "$INSTALL_VOICE")"
   echo "  $(tr_text 'Access from other devices'): $(yes_no_label "$([ "$LAN_ACCESS" = "1" ] && echo 1 || echo 0)")"
   echo ""
 }
@@ -1412,6 +1423,12 @@ elif [ -f "$INSTALL_DIR/rag_api.py" ] && [ -f "$INSTALL_DIR/pyproject.toml" ]; t
   NEEDS_SOURCE_DOWNLOAD=0
 fi
 
+# A reinstall or repair keeps the voice choice saved by the first installation.
+if [ -z "$INSTALL_VOICE" ] && [ -f "$PLAN_DIR/.env" ] && [ ! -L "$PLAN_DIR/.env" ]; then
+  INSTALL_VOICE="$(awk -F= '$1 == "TRINAXAI_INSTALL_VOICE" { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print; exit }' "$PLAN_DIR/.env" 2>/dev/null || true)"
+fi
+[ "$INSTALL_VOICE" = "0" ] || INSTALL_VOICE=1
+
 if [ "$DRY_RUN" = "1" ]; then
   run_dry_run
   exit 0
@@ -1423,6 +1440,7 @@ if [ "$OS" = "windows" ] && [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/install.ps
   [ "$NONINTERACTIVE" = "1" ] && PS_ARGS+=("-NonInteractive")
   [ "$INSTALL_MODELS" = "1" ] || PS_ARGS+=("-NoModels")
   [ "$INSTALL_VISION" = "1" ] || PS_ARGS+=("-NoVision")
+  [ "$INSTALL_VOICE" = "1" ] || PS_ARGS+=("-NoVoice")
   [ "$ENABLE_AUTOSTART" = "1" ] || PS_ARGS+=("-NoAutostart")
   [ "$ENABLE_AUTO_UPDATE" = "1" ] || PS_ARGS+=("-NoAutoUpdate")
   [ "$START_NOW" = "1" ] || PS_ARGS+=("-NoStart")
@@ -1545,6 +1563,7 @@ if [ "$OS" = "windows" ] && [ -f "install.ps1" ] && command -v powershell.exe >/
   [ "$NONINTERACTIVE" = "1" ] && PS_ARGS+=("-NonInteractive")
   [ "$INSTALL_MODELS" = "1" ] || PS_ARGS+=("-NoModels")
   [ "$INSTALL_VISION" = "1" ] || PS_ARGS+=("-NoVision")
+  [ "$INSTALL_VOICE" = "1" ] || PS_ARGS+=("-NoVoice")
   [ "$ENABLE_AUTOSTART" = "1" ] || PS_ARGS+=("-NoAutostart")
   [ "$ENABLE_AUTO_UPDATE" = "1" ] || PS_ARGS+=("-NoAutoUpdate")
   [ "$START_NOW" = "1" ] || PS_ARGS+=("-NoStart")
@@ -1700,6 +1719,8 @@ if [ -f .env ]; then
     if [ "$LAN_ACCESS" = "1" ]; then set_env_file_value TRINAXAI_PWA_HOST 0.0.0.0; else set_env_file_value TRINAXAI_PWA_HOST 127.0.0.1; fi \
       || print_warn "Could not update TRINAXAI_PWA_HOST in .env; set it by hand (0.0.0.0 allows other devices)."
   fi
+  set_env_file_value TRINAXAI_INSTALL_VOICE "$INSTALL_VOICE" \
+    || print_warn "Could not save TRINAXAI_INSTALL_VOICE in .env; updates will install voice by default."
 else
   old_umask="$(umask)"
   umask 077
@@ -1748,6 +1769,9 @@ TRINAXAI_RERANK=0
 # Network: 127.0.0.1 = this computer only; 0.0.0.0 = other devices on your local network can open the PWA.
 # Change it later with: trinaxai network refresh
 TRINAXAI_PWA_HOST=$([ "$LAN_ACCESS" = "1" ] && echo 0.0.0.0 || echo 127.0.0.1)
+
+# Voice (speech-to-text, call mode): 0 = skipped with --no-voice; updates keep this choice.
+TRINAXAI_INSTALL_VOICE=$INSTALL_VOICE
 
 # Security
 TRINAXAI_CORS_ORIGINS=https://localhost:3334,http://localhost:3334,https://127.0.0.1:3334,http://127.0.0.1:3334,https://localhost:3335,http://localhost:3335,https://127.0.0.1:3335,http://127.0.0.1:3335,https://$LAN_HOSTNAME.local:3334,http://$LAN_HOSTNAME.local:3334,https://$LAN_HOSTNAME.local:3335,http://$LAN_HOSTNAME.local:3335${LAN_IP:+,https://$LAN_IP:3334,http://$LAN_IP:3334,https://$LAN_IP:3335,http://$LAN_IP:3335}
@@ -1804,6 +1828,24 @@ if ! ensure_ollama_running; then
 fi
 print_ok "Ollama API ready"
 
+# Voice (speech-to-text + call mode) is installed by default with hashes; a failure only leaves
+# voice unavailable, never the whole installation. The lock is a full closure, hence --no-deps.
+install_voice_dependencies() {
+  if [ "$INSTALL_VOICE" != "1" ]; then
+    print_info "Voice dependencies skipped (--no-voice). Add them later with: TRINAXAI_INSTALL_VOICE=1 trinaxai update"
+    return 0
+  fi
+  if [ ! -f requirements-voice.lock ]; then
+    print_warn "requirements-voice.lock not found; voice dependencies were not installed"
+    return 0
+  fi
+  if python -m pip install --require-hashes --no-deps -r requirements-voice.lock; then
+    print_ok "Voice dependencies installed (speech-to-text and call mode)"
+  else
+    print_warn "Voice dependencies could not be installed; text chat still works. Retry with: trinaxai update (trinaxai doctor shows the voice status)"
+  fi
+}
+
 # ── 3. Python Environment ──
 print_header "3/6 Python Virtual Environment"
 
@@ -1840,6 +1882,8 @@ fi
 
 python -m pip install -e .
 print_ok "TrinaxAI CLI installed in editable mode"
+
+install_voice_dependencies
 
 if [ -f "$SCRIPT_DIR/scripts/generate_continue_config.py" ]; then
   python "$SCRIPT_DIR/scripts/generate_continue_config.py" --root "$SCRIPT_DIR" --install-user-config

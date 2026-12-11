@@ -134,9 +134,22 @@ alias de compatibilidad antiguos, no perfiles actuales adicionales.
 - Las acciones de archivos de Agent requieren un workspace registrado y pueden
   pausar para aprobación. Un dispositivo LAN emparejado no puede usar Agent ni
   administrar shell del host.
-- La voz depende de permisos del navegador, hardware de audio y extras Python
-  opcionales. Comprueba `GET /v1/voice/capabilities`; un `501` indica que el
-  motor local no está instalado o disponible.
+- La voz depende de permisos del navegador, hardware de audio y las
+  dependencias de voz. Ejecuta `trinaxai doctor`: su fila **Voice** indica el
+  motor de voz a texto (`mlx-whisper`, `faster-whisper` o `missing`), el de
+  texto a voz (`say`, `pyttsx3` o `missing`) y la solución.
+
+#### Voz
+
+| Síntoma | Qué revisar | Acción |
+|---|---|---|
+| "Local speech recognition is not installed" / `POST /v1/voice/stt` devuelve `501` | `trinaxai doctor` → Voice muestra `STT missing` | Ejecuta `trinaxai update` (o `trinaxai setup` y elige reparar). Si la instalación usó `--no-voice`, ejecuta `TRINAXAI_INSTALL_VOICE=1 trinaxai update`. Chrome y Safari mantienen el modo llamada con su propio reconocedor mientras tanto. |
+| "The speech recognition model is still downloading" / `503` | Primer uso tras instalar; `storage/whisper*` crece | Espera y habla de nuevo; la descarga continúa en segundo plano. Sube `TRINAXAI_VOICE_LOAD_TIMEOUT` en conexiones lentas. |
+| La instalación de voz avisó durante setup o update | La línea `[!] Voice dependencies could not be installed` | El chat de texto no se ve afectado. Arregla la red o el disco y ejecuta `trinaxai update`. A mano: `.venv/bin/python -m pip install --require-hashes --no-deps -r requirements-voice.lock`. |
+| Safari: el dictado falla de inmediato | Siri/Dictado desactivado (`service-not-allowed`) | TrinaxAI cambia al transcriptor local; instala voz como arriba o activa Dictado en Ajustes del Sistema → Teclado. |
+| Micrófono bloqueado o ausente | Permiso del sitio en el navegador y Ajustes del Sistema → Privacidad y seguridad → Micrófono | Permite el navegador y vuelve a iniciar la llamada. TrinaxAI se detiene en vez de reintentar. |
+| Las respuestas no se hablan en modo llamada | `trinaxai doctor` → Voice muestra `TTS missing` | macOS usa `say`; en Linux instala `espeak-ng` para `pyttsx3`. Inicia la llamada con un clic o toque para que el navegador permita audio. |
+| El modo llamada corta cada turno tras unos 8 segundos | Consola del navegador: `AudioContext` suspendido | Inicia la llamada con un clic o toque: ese gesto desbloquea el analizador del micrófono. |
 
 ### Almacenamiento y recuperación
 

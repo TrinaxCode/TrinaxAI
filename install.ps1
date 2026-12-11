@@ -3,6 +3,7 @@
   [switch]$NonInteractive,
   [switch]$NoModels,
   [switch]$NoVision,
+  [switch]$NoVoice,
   [switch]$NoAutostart,
   [switch]$NoAutoUpdate,
   [switch]$NoStart,
@@ -741,6 +742,7 @@ Write-Host (T " Privacy: local-first. Inference and data stay on this machine un
 $ScriptPath = $MyInvocation.MyCommand.Path
 $LocalRepo = if ($ScriptPath) { Split-Path -Parent $ScriptPath } else { "" }
 $InstallDirWasProvided = -not [string]::IsNullOrWhiteSpace($InstallDir)
+if (-not $NoVoice -and $env:TRINAXAI_INSTALL_VOICE -eq "0") { $NoVoice = $true }
 $LocalAppData = $env:LOCALAPPDATA
 if (-not $LocalAppData) { $LocalAppData = [Environment]::GetFolderPath("LocalApplicationData") }
 if (-not $LocalAppData) { $LocalAppData = [IO.Path]::GetTempPath() }
@@ -841,6 +843,7 @@ if (-not $PreferencesCollected) {
   Write-Host ("  " + (T "Start TrinaxAI when finished" "Iniciar TrinaxAI al terminar") + ": " + (Write-YesNo (-not $NoStart)))
   Write-Host ("  " + (T "Start with your computer" "Iniciar con tu equipo") + ": " + (Write-YesNo ((-not $NoStart) -and (-not $NoAutostart))))
   Write-Host ("  " + (T "Weekly update check" "Comprobación semanal de actualizaciones") + ": " + (Write-YesNo (-not $NoAutoUpdate)))
+  Write-Host ("  " + (T "Install voice (speech-to-text, call mode)" "Instalar voz (dictado y modo llamada)") + ": " + (Write-YesNo (-not $NoVoice)))
   Write-Host ("  " + (T "Access from other devices" "Acceso desde otros dispositivos") + ": " + (Write-YesNo ([bool]$LanAccess)))
   Write-Host ""
   if (-not $NonInteractive) {
@@ -878,6 +881,7 @@ if (
   if ($NonInteractive) { $Forward += "-NonInteractive" }
   if ($NoModels) { $Forward += "-NoModels" }
   if ($NoVision) { $Forward += "-NoVision" }
+  if ($NoVoice) { $Forward += "-NoVoice" }
   if ($NoAutostart) { $Forward += "-NoAutostart" }
   if ($NoAutoUpdate) { $Forward += "-NoAutoUpdate" }
   if ($NoStart) { $Forward += "-NoStart" }
@@ -1070,6 +1074,9 @@ Merge-EnvFileDefaults -Path ".env" -Defaults $EnvLines
 if ($LanAccess) { Set-EnvFileValue ".env" "TRINAXAI_PWA_HOST" "0.0.0.0" }
 elseif ($NoLanAccess) { Set-EnvFileValue ".env" "TRINAXAI_PWA_HOST" "127.0.0.1" }
 Set-EnvFileValue ".env" "TRINAXAI_ALLOW_LAN_SYSTEM" "0"
+# A reinstall or repair keeps the voice choice of the first installation unless -NoVoice or the environment says otherwise.
+if (-not $NoVoice -and -not $env:TRINAXAI_INSTALL_VOICE -and (Get-EnvFileValue "TRINAXAI_INSTALL_VOICE") -eq "0") { $NoVoice = $true }
+Set-EnvFileValue ".env" "TRINAXAI_INSTALL_VOICE" $(if ($NoVoice) { "0" } else { "1" })
 Write-Ok (T ".env written with profile=$Profile" ".env escrito con el perfil=$Profile")
 
 Ensure-TrinaxAICertificate -Repo $Repo -LanIp $LanIp
@@ -1102,6 +1109,18 @@ if ($RequirementsFile -eq "requirements.lock") {
   Invoke-NativeChecked $VenvPython @("-m", "pip", "install", "-r", $RequirementsFile) (T "Python dependencies" "dependencias de Python")
 }
 Invoke-NativeChecked $VenvPython @("-m", "pip", "install", "-e", ".") (T "TrinaxAI editable install" "instalación editable de TrinaxAI")
+# Voice (speech-to-text + call mode) is installed by default with hashes; a failure only leaves voice
+# unavailable, never the whole installation. The lock is a full closure, hence --no-deps.
+if ($NoVoice) {
+  Write-Host ("  [>] " + (T "Voice dependencies skipped (-NoVoice). Add them later with: `$env:TRINAXAI_INSTALL_VOICE='1'; trinaxai update" "Dependencias de voz omitidas (-NoVoice). Añádelas más tarde con: `$env:TRINAXAI_INSTALL_VOICE='1'; trinaxai update")) -ForegroundColor Cyan
+} elseif (Test-Path "requirements-voice.lock") {
+  & $VenvPython @("-m", "pip", "install", "--require-hashes", "--no-deps", "-r", "requirements-voice.lock")
+  if ($LASTEXITCODE -eq 0) {
+    Write-Ok (T "Voice dependencies installed (speech-to-text and call mode)" "Dependencias de voz instaladas (dictado y modo llamada)")
+  } else {
+    Write-Warn (T "Voice dependencies could not be installed; text chat still works. Retry with: trinaxai update (trinaxai doctor shows the voice status)" "No se pudieron instalar las dependencias de voz; el chat de texto sigue funcionando. Reintenta con: trinaxai update (trinaxai doctor muestra el estado de la voz)")
+  }
+}
 $VenvScripts = Join-Path $Repo ".venv\Scripts"
 Add-UserPath $VenvScripts
 Write-Ok (T "Python packages installed" "Paquetes de Python instalados")

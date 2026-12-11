@@ -150,6 +150,42 @@ export async function getVoiceCapabilities(): Promise<VoiceCapabilities> {
   };
 }
 
+/** Command that installs or repairs the local voice dependencies (shown when they are missing). */
+export const VOICE_FIX_COMMAND = 'trinaxai update';
+
+/** The local transcriber answered 501 (voice dependencies missing) or 503 (model still downloading). */
+export class VoiceSttUnavailableError extends Error {
+  readonly status: 501 | 503;
+
+  constructor(status: 501 | 503) {
+    super(`voiceSttFailed:${status}`);
+    this.name = 'VoiceSttUnavailableError';
+    this.status = status;
+  }
+}
+
+export function isSttUnavailable(error: unknown): error is VoiceSttUnavailableError {
+  return error instanceof VoiceSttUnavailableError;
+}
+
+const STT_UNAVAILABLE_FALLBACK: Record<501 | 503, { key: string; text: string }> = {
+  501: {
+    key: 'voiceSttMissing',
+    text: `Local speech recognition is not installed. Install it with: ${VOICE_FIX_COMMAND} (trinaxai doctor shows the voice status). Text chat still works.`,
+  },
+  503: {
+    key: 'voiceSttLoading',
+    text: 'The speech recognition model is still downloading (first use). Keep talking in a moment; text chat still works.',
+  },
+};
+
+/** What is missing and how to fix it; the English text stands in until the key is translated. */
+export function sttUnavailableMessage(t: (key: never) => string, status: 501 | 503): string {
+  const { key, text } = STT_UNAVAILABLE_FALLBACK[status];
+  const translated = (t as (value: string) => string)(key);
+  return translated && translated !== key ? translated : text;
+}
+
 export async function transcribeAudio(blob: Blob, lang: string, signal?: AbortSignal): Promise<string> {
   const form = new FormData();
   const ext = blob.type.includes('mp4') || blob.type.includes('m4a')
@@ -162,6 +198,7 @@ export async function transcribeAudio(blob: Blob, lang: string, signal?: AbortSi
   form.append('file', blob, `recording.${ext}`);
   form.append('lang', lang.slice(0, 2));
   const res = await fetchWithTimeout(`${RAG_BASE}/v1/voice/stt`, { method: 'POST', headers: systemRequestHeaders(), body: form, signal }, 60_000);
+  if (res.status === 501 || res.status === 503) throw new VoiceSttUnavailableError(res.status);
   if (!res.ok) throw new Error(`voiceSttFailed:${res.status}`);
   const data: unknown = await res.json().catch(() => null);
   if (!isRecord(data) || typeof data.text !== 'string') throw new Error('voiceSttInvalidResponse');
@@ -176,6 +213,27 @@ export interface BackendTTSOptions {
 }
 
 let activeBackendAudio: HTMLAudioElement | null = null;
+// Safari only lets an element play without a gesture after it played once inside one, so the call
+// gesture unlocks one element and every spoken reply reuses it.
+let unlockedBackendAudio: HTMLAudioElement | null = null;
+// 10 ms of 8 kHz mono silence.
+const SILENT_WAV = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
+
+/** Call from a user gesture (starting a call) so later backend replies may play. */
+export function unlockBackendAudio(): void {
+  if (typeof Audio === 'undefined') return;
+  try {
+    const audio = unlockedBackendAudio ?? new Audio();
+    unlockedBackendAudio = audio;
+    audio.src = SILENT_WAV;
+    void Promise.resolve(audio.play()).catch(() => undefined);
+  } catch { /* playback stays locked; speakBackend reports it */ }
+}
+
+/** Drop the unlocked element when the call ends. */
+export function releaseBackendAudio(): void {
+  unlockedBackendAudio = null;
+}
 let activeBackendAudioUrl: string | null = null;
 let activeBackendRequest: AbortController | null = null;
 let backendSpeechGeneration = 0;
@@ -212,7 +270,8 @@ export async function speakBackend({ text, lang, onEnded, onError }: BackendTTSO
       throw new DOMException('Speech request aborted', 'AbortError');
     }
     const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
+    const audio = unlockedBackendAudio ?? new Audio(url);
+    if (audio === unlockedBackendAudio) audio.src = url;
     activeBackendAudio = audio;
     activeBackendAudioUrl = url;
     const release = () => {

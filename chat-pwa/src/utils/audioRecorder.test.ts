@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 
-import { startAudioRecorder } from './audioRecorder';
+import { releaseAudioCapture, startAudioRecorder, unlockAudioCapture } from './audioRecorder';
 
 it('releases the microphone when recorder initialization fails', async () => {
   const trackStop = vi.fn();
@@ -305,4 +305,71 @@ it('starts recording even when Safari never resumes the audio context, and cuts 
   expect(onSilence).toHaveBeenCalledOnce();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('reuses the audio context unlocked by the call gesture so later turns keep silence detection (Safari)', async () => {
+  vi.useFakeTimers();
+  const contexts: { state: string; resume: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }[] = [];
+  stubRecorderEnvironment({ state: 'suspended', resume: () => new Promise<void>(() => {}) });
+  vi.stubGlobal('AudioContext', class {
+    // Safari: a context created outside a user gesture stays suspended forever.
+    state = 'suspended';
+    resume = vi.fn(() => { this.state = 'running'; return Promise.resolve(); });
+    close = vi.fn().mockResolvedValue(undefined);
+    createMediaStreamSource = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+    createAnalyser = () => ({ fftSize: 0, smoothingTimeConstant: 0, getByteTimeDomainData: vi.fn(), disconnect: vi.fn() });
+    constructor() { contexts.push(this); }
+  });
+  const onSilence = vi.fn();
+  try {
+    unlockAudioCapture();
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0].resume).toHaveBeenCalledOnce();
+
+    const first = await startAudioRecorder({ onSilence: vi.fn(), onError: vi.fn() });
+    first.cancel();
+    await startAudioRecorder({ onSilence, onError: vi.fn() });
+
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0].close).not.toHaveBeenCalled();
+    // A running context keeps the full turn length instead of the 8 s unmonitored cap.
+    await vi.advanceTimersByTimeAsync(8_100);
+    expect(onSilence).not.toHaveBeenCalled();
+
+    releaseAudioCapture();
+    expect(contexts[0].close).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('records Safari audio as audio/mp4 when WebM is not supported', async () => {
+  const options: unknown[] = [];
+  stubRecorderEnvironment({ state: 'running', resume: vi.fn() });
+  vi.stubGlobal('MediaRecorder', class {
+    static isTypeSupported = (type: string) => type === 'audio/mp4';
+    mimeType = 'audio/mp4';
+    ondataavailable: (event: { data: Blob }) => void = () => {};
+    onstop = () => {};
+    onerror = () => {};
+    onstart = () => {};
+    constructor(_stream: unknown, option?: unknown) { options.push(option); }
+    start() { this.onstart(); }
+    stop() {
+      this.ondataavailable({ data: new Blob(['aac'], { type: 'audio/mp4' }) });
+      this.onstop();
+    }
+  });
+  const onSilence = vi.fn();
+  try {
+    const recorder = await startAudioRecorder({ onSilence, onError: vi.fn() });
+    recorder.stop();
+
+    expect(options).toEqual([{ mimeType: 'audio/mp4' }]);
+    expect(onSilence).toHaveBeenCalledOnce();
+    expect(onSilence.mock.calls[0][0]).toMatchObject({ type: 'audio/mp4', size: 3 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

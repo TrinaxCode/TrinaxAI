@@ -5,13 +5,18 @@ import {
   detectBackendVoice,
   detectSpeechRecognition,
   getVoiceCapabilities,
+  isSttUnavailable,
   pickBestVoice,
+  releaseBackendAudio,
   scoreVoice,
   shouldStopBackendVoice,
   speakBackend,
   stopBackendSpeech,
+  sttUnavailableMessage,
   takeSpeechChunk,
   transcribeAudio,
+  unlockBackendAudio,
+  VoiceSttUnavailableError,
 } from './voice';
 
 describe('speech chunking', () => {
@@ -269,5 +274,71 @@ describe('speakable text', () => {
 
   it('replaces fenced code with the spoken placeholder', () => {
     expect(cleanSpeechText('Antes\n```js\nconsole.log(1)\n```\nDespués', 'bloque de código')).toBe('Antes bloque de código Después');
+  });
+});
+
+describe('local speech recognition availability', () => {
+  it.each([501, 503])('marks a %s transcription answer as voice unavailable', async (status) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status }));
+
+    const error = await transcribeAudio(new Blob(['audio'], { type: 'audio/mp4' }), 'es-MX').catch((err: unknown) => err);
+
+    expect(error).toBeInstanceOf(VoiceSttUnavailableError);
+    expect(error).toMatchObject({ status, message: `voiceSttFailed:${status}` });
+    expect(isSttUnavailable(error)).toBe(true);
+  });
+
+  it('keeps other failures retryable', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 502 }));
+
+    const error = await transcribeAudio(new Blob(['audio'], { type: 'audio/webm' }), 'es-MX').catch((err: unknown) => err);
+
+    expect(isSttUnavailable(error)).toBe(false);
+  });
+
+  it('says what is missing and how to fix it, translated when available', () => {
+    const untranslated = (key: string) => key;
+    expect(sttUnavailableMessage(untranslated, 501)).toContain('trinaxai update');
+    expect(sttUnavailableMessage(untranslated, 501)).toMatch(/speech recognition/i);
+    expect(sttUnavailableMessage(untranslated, 503)).toMatch(/downloading/i);
+    const translated = (key: string) => `es:${key}`;
+    expect(sttUnavailableMessage(translated, 501)).toBe('es:voiceSttMissing');
+    expect(sttUnavailableMessage(translated, 503)).toBe('es:voiceSttLoading');
+  });
+});
+
+describe('backend speech playback unlock', () => {
+  it('plays replies on the element unlocked by the call gesture (Safari autoplay)', async () => {
+    const created: FakeAudio[] = [];
+    class FakeAudio {
+      src = '';
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      play = vi.fn(async () => undefined);
+      pause = vi.fn();
+      removeAttribute = vi.fn();
+      constructor(src = '') { this.src = src; created.push(this); }
+    }
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:reply'), revokeObjectURL: vi.fn() });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('audio', { status: 200, headers: { 'Content-Type': 'audio/wav' } }));
+
+    try {
+      unlockBackendAudio();
+      expect(created).toHaveLength(1);
+      expect(created[0].play).toHaveBeenCalledOnce();
+      expect(created[0].src).toMatch(/^data:audio\/wav;base64,/);
+
+      const audio = await speakBackend({ text: 'Hola', lang: 'es-MX' });
+
+      expect(created).toHaveLength(1);
+      expect(audio).toBe(created[0]);
+      expect(created[0].src).toBe('blob:reply');
+      expect(created[0].play).toHaveBeenCalledTimes(2);
+    } finally {
+      stopBackendSpeech();
+      releaseBackendAudio();
+      vi.unstubAllGlobals();
+    }
   });
 });

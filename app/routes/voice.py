@@ -17,7 +17,9 @@ from starlette.concurrency import run_in_threadpool
 from app.security.admin_auth import require_scope
 from app.security.rate_limit import enforce_rate_limit
 from app.services.voice_service import (
-    stt_available,
+    VOICE_FIX_COMMAND,
+    SttModelLoadingError,
+    stt_backend,
     synthesize,
     transcribe_bytes,
     tts_available_backends,
@@ -54,11 +56,12 @@ async def voice_capabilities() -> dict[str, Any]:
 
     Devuelve qué motores de voz locales están disponibles.
     """
+    engine = stt_backend()
     return {
         "stt": {
-            "available": stt_available(),
-            "engine": "openai-whisper",
-            "model": None if not stt_available() else "local",
+            "available": engine is not None,
+            "engine": engine or "none",
+            "model": "local" if engine else None,
         },
         "tts": {
             "available": bool(tts_preferred()),
@@ -97,12 +100,22 @@ async def voice_stt(
         raise HTTPException(status_code=400, detail="Empty audio file")
     try:
         text = await run_in_threadpool(_run_voice_task, transcribe_bytes, data, file.filename, lang)
+    except SttModelLoadingError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "The speech recognition model is still downloading or loading (first use). "
+                "Text chat still works; try again in a moment."
+            ),
+            headers={"Retry-After": "15"},
+        ) from exc
     except RuntimeError as exc:
         raise HTTPException(
             status_code=501,
             detail=(
-                "Speech recognition is unavailable. Text chat still works; install the voice dependencies "
-                "or choose a device supported by your Whisper model, then try again."
+                "Speech recognition is unavailable because the voice dependencies are missing or failed to load. "
+                f"Text chat still works; install them with: {VOICE_FIX_COMMAND} (trinaxai doctor shows the voice "
+                "status), then try again."
             ),
         ) from exc
     except ValueError as exc:

@@ -10,8 +10,10 @@ const voice = vi.hoisted(() => ({
   stopBackendSpeech: vi.fn(),
   takeSpeechChunk: vi.fn((text: string, force = false) => ({ chunk: force ? text.trim() : '', remainder: force ? '' : text.trim() })),
   transcribeAudio: vi.fn(),
+  unlockBackendAudio: vi.fn(),
+  releaseBackendAudio: vi.fn(),
 }));
-const recorder = vi.hoisted(() => ({ startAudioRecorder: vi.fn() }));
+const recorder = vi.hoisted(() => ({ startAudioRecorder: vi.fn(), unlockAudioCapture: vi.fn(), releaseAudioCapture: vi.fn() }));
 const audio = vi.hoisted(() => ({ play: vi.fn() }));
 
 // Pure helpers (voice ranking, text cleaning) stay real; only browser and network entry points are stubbed.
@@ -20,6 +22,7 @@ vi.mock('../utils/audioRecorder', () => recorder);
 vi.mock('../services/audioManager', () => ({ audioManager: audio }));
 
 import { useChatVoice } from './useChatVoice';
+import { VoiceSttUnavailableError } from '../services/voice';
 
 const t = (key: string) => key;
 
@@ -74,6 +77,10 @@ describe('chat voice hook', () => {
     voice.stopBackendSpeech.mockClear();
     voice.transcribeAudio.mockReset();
     recorder.startAudioRecorder.mockReset();
+    recorder.unlockAudioCapture.mockClear();
+    recorder.releaseAudioCapture.mockClear();
+    voice.unlockBackendAudio.mockClear();
+    voice.releaseBackendAudio.mockClear();
     audio.play.mockClear();
     FakeRecognition.instances = [];
     delete (window as any).SpeechRecognition;
@@ -269,5 +276,130 @@ describe('chat voice hook', () => {
     await waitFor(() => expect(callbacks).toHaveLength(1));
     expect(result.current.callMode).toBe(true);
     expect(result.current.listening).toBe(true);
+  });
+
+  function backendRecorder() {
+    const callbacks: any[] = [];
+    recorder.startAudioRecorder.mockImplementation(async (value: any) => {
+      callbacks.push(value);
+      value.onStart?.();
+      return { cancel: vi.fn(), stop: vi.fn() };
+    });
+    return callbacks;
+  }
+
+  it('falls back to browser recognition in call mode when local transcription is not installed (501)', async () => {
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: FakeRecognition });
+    voice.detectSpeechRecognition.mockReturnValue(true);
+    voice.detectBackendVoice.mockReturnValue(true);
+    const callbacks = backendRecorder();
+    voice.transcribeAudio.mockRejectedValue(new VoiceSttUnavailableError(501));
+    const opts = options();
+    const { result } = renderHook(() => useChatVoice(opts));
+
+    act(() => result.current.startCall());
+    FakeRecognition.instances[0].onerror?.({ error: 'network' });
+    await waitFor(() => expect(callbacks).toHaveLength(1));
+    await act(async () => { await callbacks[0].onSilence(new Blob(['audio'], { type: 'audio/mp4' })); });
+
+    expect(FakeRecognition.instances).toHaveLength(2);
+    expect(FakeRecognition.instances[1].start).toHaveBeenCalled();
+    expect(result.current.callMode).toBe(true);
+    expect(opts.toast.toast).toHaveBeenCalledWith(expect.stringContaining('trinaxai update'), 'warning');
+
+    // The browser recognizer is now the only path: its next network error ends the call instead of bouncing back.
+    act(() => FakeRecognition.instances[1].onerror?.({ error: 'network' }));
+    expect(callbacks).toHaveLength(1);
+    expect(result.current.callMode).toBe(false);
+  });
+
+  it('stops with the fix command when local transcription is missing and the browser cannot recognize speech', async () => {
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+    voice.detectBackendVoice.mockReturnValue(true);
+    const callbacks = backendRecorder();
+    voice.transcribeAudio.mockRejectedValue(new VoiceSttUnavailableError(501));
+    const opts = options();
+    const { result } = renderHook(() => useChatVoice(opts));
+
+    act(() => result.current.startCall());
+    await waitFor(() => expect(callbacks).toHaveLength(1));
+    vi.useFakeTimers();
+    try {
+      await act(async () => { await callbacks[0].onSilence(new Blob(['audio'], { type: 'audio/webm' })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(result.current.callMode).toBe(false);
+    expect(callbacks).toHaveLength(1);
+    expect(opts.toast.toast).toHaveBeenCalledWith(expect.stringContaining('trinaxai update'), 'error');
+  });
+
+  it('keeps the call and listens again while the speech model is still downloading (503)', async () => {
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+    voice.detectBackendVoice.mockReturnValue(true);
+    const callbacks = backendRecorder();
+    voice.transcribeAudio.mockRejectedValue(new VoiceSttUnavailableError(503));
+    const opts = options();
+    const { result } = renderHook(() => useChatVoice(opts));
+
+    act(() => result.current.startCall());
+    await waitFor(() => expect(callbacks).toHaveLength(1));
+    vi.useFakeTimers();
+    try {
+      // More 503 answers than the retry cap: a download in progress is not an error streak.
+      for (let turn = 0; turn < 4; turn += 1) {
+        await act(async () => { await callbacks[turn].onSilence(new Blob(['audio'], { type: 'audio/webm' })); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(result.current.callMode).toBe(true);
+    expect(callbacks).toHaveLength(5);
+    expect(opts.toast.toast).toHaveBeenCalledWith(expect.stringMatching(/downloading/i), 'warning');
+  });
+
+  it('unlocks speech, reply playback and the microphone audio context from the call gesture', () => {
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+    voice.detectBackendVoice.mockReturnValue(true);
+    backendRecorder();
+    const speak = vi.fn();
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: { speak, cancel: vi.fn(), resume: vi.fn(), getVoices: () => [], addEventListener: vi.fn(), removeEventListener: vi.fn() },
+    });
+    vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+    const opts = options();
+    const { result } = renderHook(() => useChatVoice(opts));
+
+    try {
+      act(() => result.current.startCall());
+
+      expect(recorder.unlockAudioCapture).toHaveBeenCalledOnce();
+      expect(voice.unlockBackendAudio).toHaveBeenCalledOnce();
+      expect(speak).toHaveBeenCalledOnce();
+      act(() => result.current.stopVoice());
+      expect(recorder.releaseAudioCapture).toHaveBeenCalled();
+      expect(voice.releaseBackendAudio).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('ends the call with a clear message when there is no microphone', async () => {
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+    voice.detectBackendVoice.mockReturnValue(true);
+    recorder.startAudioRecorder.mockRejectedValue(new DOMException('none', 'NotFoundError'));
+    const opts = options();
+    const { result } = renderHook(() => useChatVoice(opts));
+
+    await act(async () => { result.current.startCall(); });
+
+    await waitFor(() => expect(result.current.callMode).toBe(false));
+    expect(opts.toast.toast).toHaveBeenCalledWith('voiceNoMicrophone', 'error');
   });
 });

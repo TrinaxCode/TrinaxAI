@@ -49,6 +49,7 @@ Pass options after setup when you need to change the default flow:
 
 ~~~bash
 trinaxai setup --no-models
+trinaxai setup --no-voice     # skip speech-to-text and call mode
 trinaxai setup --no-start
 trinaxai setup --profile 16gb
 trinaxai setup --language es

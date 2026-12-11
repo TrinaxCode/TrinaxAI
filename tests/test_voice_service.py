@@ -24,6 +24,13 @@ import config
 from app.services import voice_service
 
 
+@pytest.fixture(autouse=True)
+def _faster_whisper_backend(monkeypatch):
+    # These tests pin the faster-whisper path; tests/test_voice_backends.py covers MLX selection.
+    monkeypatch.setenv("TRINAXAI_VOICE_STT_BACKEND", "faster-whisper")
+    monkeypatch.setattr(voice_service, "_stt_loader", None)
+
+
 class TestVoiceService:
     """Unit tests for voice_service helpers."""
 
@@ -41,6 +48,7 @@ class TestVoiceService:
             return real_import(name, *args, **kwargs)
 
         monkeypatch.setattr(builtins, "__import__", fake_import)
+        monkeypatch.setattr(voice_service, "_macos_say_available", lambda: False)
 
         assert voice_service.stt_available() is True
         assert voice_service.tts_available_backends() == ["pyttsx3", "piper", "coqui"]
@@ -317,16 +325,16 @@ class TestVoiceRoutes:
         )
         assert response.status_code == 413
 
-    def test_stt_with_audio(self, client):
-        # Without Whisper installed the endpoint should return 501.
-        # Con Whisper instalado debería devolver 200; si no, 501.
+    def test_stt_with_audio(self, client, monkeypatch):
+        # Without Whisper installed the endpoint returns 501 (hermetic: never downloads a model).
+        monkeypatch.setattr(voice_service, "_module_installed", lambda _name: False)
         fake_wav = io.BytesIO(b"RIFF\x00\x00\x00\x00WAVE")
         response = client.post(
             "/v1/voice/stt",
             data={"lang": "es"},
             files={"file": ("test.wav", fake_wav, "audio/wav")},
         )
-        assert response.status_code in (200, 400, 501)
+        assert response.status_code == 501
 
     def test_stt_returns_transcription(self, client, monkeypatch):
         import app.routes.voice as voice_routes

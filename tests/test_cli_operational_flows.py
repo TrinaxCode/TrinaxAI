@@ -182,6 +182,8 @@ def test_doctor_reports_healthy_services_and_optional_state(monkeypatch, tmp_pat
     monkeypatch.setattr(doctor, "_find_ollama", lambda: "/usr/bin/ollama")
     # The sandbox row depends on the host (GitHub runners have no bubblewrap), so pin it.
     monkeypatch.setattr("trinaxai_agent.tools.shell_sandbox_status", lambda: (True, "bubblewrap sandbox available"))
+    # The voice row probes the installation's interpreter, so pin it.
+    monkeypatch.setattr(doctor, "_voice_check", lambda _root: (True, "STT faster-whisper, TTS say"))
     monkeypatch.setattr(doctor, "_ollama_api_ok", lambda _url: True)
     monkeypatch.setattr(
         doctor,

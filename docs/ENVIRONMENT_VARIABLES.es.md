@@ -220,6 +220,9 @@ basura.
 | Variable | Predeterminado | Propósito |
 |---|---|---|
 | `TRINAXAI_VOICE_STT_MODEL` | `base` | Modelo Whisper para voz a texto local. |
+| `TRINAXAI_VOICE_STT_BACKEND` | `auto` | Motor de voz a texto: `auto` (mlx-whisper en Apple Silicon si se puede importar, si no faster-whisper), `mlx-whisper` o `faster-whisper`. |
+| `TRINAXAI_VOICE_MLX_MODEL` | según el tamaño | Repositorio de Hugging Face del modelo para mlx-whisper (Apple Silicon). |
+| `TRINAXAI_VOICE_LOAD_TIMEOUT` | ver el código | Segundos que una petición espera a que el modelo de voz cargue o se descargue antes de responder `503` con un mensaje de reintento. |
 | `TRINAXAI_VOICE_DEVICE` | `auto` | Dispositivo de ejecución de `faster-whisper`, por ejemplo `cpu` o `cuda`. |
 | `TRINAXAI_VOICE_COMPUTE_TYPE` | `default` | Tipo de cómputo de `faster-whisper`. Usa solo un valor compatible con el dispositivo/runtime elegido. |
 | `TRINAXAI_VOICE_TTS_ENGINE` | autodetectado | Fuerza un backend local de texto a voz. |
@@ -285,6 +288,7 @@ no ajustan el runtime de RAG.
 | `TRINAXAI_NONINTERACTIVE` | `0` | Suprime preguntas opcionales. |
 | `TRINAXAI_INSTALL_MODELS` | `1` | Descarga modelos configurados durante la instalación. Con `0`, las descargas y comprobaciones de modelos quedan pendientes. |
 | `TRINAXAI_INSTALL_VISION` | `1` | Flag de compatibilidad; visión se descarga al primer análisis. |
+| `TRINAXAI_INSTALL_VOICE` | `1` | Instala las dependencias de voz con hashes (`requirements-voice.lock`) al instalar y actualizar. `0` (igual que `--no-voice`) las omite y se recuerda en futuras actualizaciones; `trinaxai doctor` lo indicará. Un fallo al instalar voz solo avisa. |
 | `TRINAXAI_ENABLE_AUTOSTART` | `1` | Activa arranque automático. |
 | `TRINAXAI_ENABLE_AUTO_UPDATE` | `1` | Instala la tarea de comprobación de disponibilidad de releases. |
 | `TRINAXAI_START_NOW` | `1` | Inicia y verifica TrinaxAI al terminar la instalación. Con `0`, la instalación queda preparada, pero no está en ejecución. |

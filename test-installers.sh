@@ -55,6 +55,15 @@ for script in install.sh update.sh install.ps1 update.ps1; do
 done
 ok "Locked dependency installs enforce hashes"
 
+for script in install.sh update.sh install.ps1 update.ps1; do
+  grep -Fq 'requirements-voice.lock' "$ROOT/$script" || fail "voice dependencies are not installed by default: $script"
+done
+grep -Eq '^faster-whisper==' "$ROOT/requirements-voice.lock" || fail "requirements-voice.lock does not pin faster-whisper"
+if grep -Eq '^[a-z0-9._-]+==' "$ROOT/requirements-voice.lock" && awk '/^[a-z0-9._-]+==/ { if (pending) exit 1; pending = 1 } /--hash=sha256:/ { pending = 0 } END { exit pending }' "$ROOT/requirements-voice.lock"; then :; else
+  fail "every requirement in requirements-voice.lock needs a hash"
+fi
+ok "Voice dependencies install by default from a hashed lock"
+
 if grep -Ein 'command -v git|git (clone|fetch|merge|pull)|Require-Command "git"' \
   "$ROOT/install.sh" "$ROOT/update.sh" "$ROOT/uninstall.sh" \
   "$ROOT/install.ps1" "$ROOT/update.ps1" "$ROOT/uninstall.ps1"; then
@@ -220,6 +229,7 @@ grep -Fq 'Plan de instalación' "$plan_output" || fail "installer plan is not lo
 grep -Fq 'Descargar modelos ahora: No' "$plan_output" || fail "installer plan ignores --no-models"
 grep -Fq 'Iniciar con tu equipo: No' "$plan_output" || fail "installer plan ignores --no-autostart"
 grep -Fq 'Acceso desde otros dispositivos: No' "$plan_output" || fail "installer plan does not default to this computer only"
+grep -Fq 'Instalar voz (dictado y modo llamada): Sí' "$plan_output" || fail "installer plan does not install voice by default"
 if grep -q "$(printf '\033')" "$plan_output"; then fail "installer output captured to a file contains color escape codes"; fi
 # No-color mode must leave every color variable empty (a typo once left a literal "=" in NC/BOLD).
 for script in install.sh update.sh uninstall.sh setup_trinaxai.sh; do
@@ -230,6 +240,8 @@ grep -Fq 'Acceso desde otros dispositivos: Sí' "$plan_output" || fail "installe
 grep -Fq 'TU-IP-LAN' "$plan_output" || fail "dry-run with --lan-access does not announce the LAN link"
 (cd "$ROOT" && TRINAXAI_LAN_ACCESS=1 bash install.sh --dry-run --language en --no-models --no-lan-access >"$plan_output" 2>&1) || fail "install dry-run with --no-lan-access failed"
 grep -Fq 'Access from other devices: No' "$plan_output" || fail "--no-lan-access does not override TRINAXAI_LAN_ACCESS"
+(cd "$ROOT" && bash install.sh --dry-run --language en --no-models --no-voice >"$plan_output" 2>&1) || fail "install dry-run with --no-voice failed"
+grep -Fq 'Install voice (speech-to-text, call mode): No' "$plan_output" || fail "installer plan ignores --no-voice"
 if grep -Fq 'YOUR-LAN-IP' "$plan_output"; then fail "dry-run announces a LAN link although LAN access is off"; fi
 grep -Fq 'This computer only' "$plan_output" || fail "dry-run does not say TrinaxAI stays on this computer"
 # The updater keeps the .env, so its dry-run tells the truth about LAN access too.

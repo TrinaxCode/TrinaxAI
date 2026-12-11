@@ -1,0 +1,24 @@
+# Voice dependencies (speech-to-text + text-to-speech) installed by default by
+# the installers and updaters. Opt out with `install.sh --no-voice`.
+#
+# Install with hashes (after requirements.lock):
+#   python -m pip install --require-hashes --no-deps -r requirements-voice.lock
+#
+# Regenerate requirements-voice.lock (reproducible, constrained to the versions
+# already pinned in requirements.lock):
+#   uv pip compile requirements-voice.txt --universal --python-version 3.10 \
+#     --generate-hashes --constraint requirements.lock \
+#     --no-emit-package torch --no-emit-package sympy --no-emit-package mpmath \
+#     --no-emit-package networkx --custom-compile-command "see requirements-voice.txt" \
+#     -o requirements-voice.lock
+#
+# torch is only used by mlx-whisper's model-conversion module, never on the
+# transcription path, so it is left out of the lock (and its sympy, mpmath and
+# networkx dependencies with it); the lock is installed with --no-deps.
+
+# Speech-to-text on every platform (CPU int8 by default).
+faster-whisper>=1.1.1
+# Apple Silicon acceleration (Metal via MLX); preferred when importable.
+mlx-whisper>=0.4.2 ; sys_platform == 'darwin' and platform_machine == 'arm64'
+# Text-to-speech on Linux and Windows. macOS uses the built-in /usr/bin/say.
+pyttsx3>=2.98 ; sys_platform != 'darwin'

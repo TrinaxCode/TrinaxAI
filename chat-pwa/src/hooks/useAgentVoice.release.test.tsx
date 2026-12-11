@@ -6,12 +6,14 @@ const voice = vi.hoisted(() => ({
   detectSpeechRecognition: vi.fn(() => false),
   transcribeAudio: vi.fn(),
 }));
-const recorder = vi.hoisted(() => ({ startAudioRecorder: vi.fn() }));
+const recorder = vi.hoisted(() => ({ startAudioRecorder: vi.fn(), unlockAudioCapture: vi.fn(), releaseAudioCapture: vi.fn() }));
 
-vi.mock('../services/voice', () => voice);
+// The 501/503 helpers stay real; only browser and network entry points are stubbed.
+vi.mock('../services/voice', async (importOriginal) => ({ ...await importOriginal<typeof import('../services/voice')>(), ...voice }));
 vi.mock('../utils/audioRecorder', () => recorder);
 
 import { useAgentVoice } from './useAgentVoice';
+import { VoiceSttUnavailableError } from '../services/voice';
 
 class FakeRecognition {
   static instances: FakeRecognition[] = [];
@@ -220,5 +222,55 @@ describe('agent voice release paths', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
       expect(recorder.startAudioRecorder).toHaveBeenCalledTimes(2);
     }
+  });
+
+  function backendRecorder() {
+    const callbacks: any[] = [];
+    recorder.startAudioRecorder.mockImplementation(async (value: any) => {
+      callbacks.push(value);
+      value.onStart();
+      return { cancel: vi.fn(), stop: vi.fn() };
+    });
+    return callbacks;
+  }
+
+  it('stops dictation with the fix command when local transcription is not installed (501)', async () => {
+    voice.detectBackendVoice.mockReturnValue(true);
+    const callbacks = backendRecorder();
+    voice.transcribeAudio.mockRejectedValue(new VoiceSttUnavailableError(501));
+    const opts = options();
+    const { result } = renderHook(() => useAgentVoice(opts));
+
+    act(() => result.current.toggleDictation());
+    await waitFor(() => expect(callbacks).toHaveLength(1));
+    expect(recorder.unlockAudioCapture).toHaveBeenCalled();
+    vi.useFakeTimers();
+    await act(async () => { await callbacks[0].onSilence(new Blob(['voice'], { type: 'audio/mp4' })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+
+    expect(opts.setImageError).toHaveBeenCalledWith(expect.stringContaining('trinaxai update'));
+    expect(callbacks).toHaveLength(1);
+    expect(result.current.listening).toBe(false);
+  });
+
+  it('switches back to browser recognition when the local transcriber is unavailable', async () => {
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: FakeRecognition });
+    voice.detectSpeechRecognition.mockReturnValue(true);
+    voice.detectBackendVoice.mockReturnValue(true);
+    const callbacks = backendRecorder();
+    voice.transcribeAudio.mockRejectedValue(new VoiceSttUnavailableError(503));
+    const opts = options();
+    const { result } = renderHook(() => useAgentVoice(opts));
+
+    act(() => result.current.toggleDictation());
+    act(() => FakeRecognition.instances[0].onerror?.({ error: 'network' }));
+    await waitFor(() => expect(callbacks).toHaveLength(1));
+    await act(async () => { await callbacks[0].onSilence(new Blob(['voice'], { type: 'audio/webm' })); });
+
+    expect(FakeRecognition.instances).toHaveLength(2);
+    expect(opts.setImageError).toHaveBeenCalledWith(expect.stringMatching(/downloading/i));
+    // The browser recognizer does not bounce back to the unavailable transcriber.
+    act(() => FakeRecognition.instances[1].onerror?.({ error: 'network' }));
+    expect(callbacks).toHaveLength(1);
   });
 });

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 test('STT on/off/on, Call Mode exit releases every microphone track', async ({ page }) => {
   test.skip(test.info().project.name !== 'chromium-desktop', 'fake microphone is configured for desktop Chromium');
@@ -42,8 +42,8 @@ test('STT on/off/on, Call Mode exit releases every microphone track', async ({ p
   )).toEqual(['ended', 'ended', 'ended']);
 });
 
-test('uses backend STT when Web Speech is unavailable', async ({ page }) => {
-  test.skip(test.info().project.name !== 'chromium-desktop', 'fake microphone is configured for desktop Chromium');
+// Chromium with Web Speech removed and a fake microphone whose first recording ends right away.
+async function useFakeBackendMicrophone(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem('tc-onboarding-complete', 'true');
     localStorage.setItem('tc-lang', 'en');
@@ -108,6 +108,11 @@ test('uses backend STT when Web Speech is unavailable', async ({ page }) => {
     Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeAudioContext });
     Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: FakeMediaRecorder });
   });
+}
+
+test('uses backend STT when Web Speech is unavailable', async ({ page }) => {
+  test.skip(test.info().project.name !== 'chromium-desktop', 'fake microphone is configured for desktop Chromium');
+  await useFakeBackendMicrophone(page);
   await page.route('**/api/rag/app-state', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -138,4 +143,31 @@ test('uses backend STT when Web Speech is unavailable', async ({ page }) => {
     (window as any).__trinaxFallbackMicTracks.length > 0
       && (window as any).__trinaxFallbackMicTracks.every((track: MediaStreamTrack) => track.readyState === 'ended'),
   )).toBe(true);
+});
+
+test('explains how to install local speech recognition when the transcriber answers 501', async ({ page }) => {
+  test.skip(test.info().project.name !== 'chromium-desktop', 'fake microphone is configured for desktop Chromium');
+  await useFakeBackendMicrophone(page);
+  await page.route('**/api/rag/app-state', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    headers: { ETag: '"trinaxai-e2e-backend-voice-missing"' },
+    body: JSON.stringify({ schema_version: 2, revision: 0, values: { 'tc-onboarding-complete': 'true', 'tc-lang': 'en' } }),
+  }));
+  let sttRequests = 0;
+  await page.route('**/api/rag/v1/voice/stt', (route) => {
+    sttRequests += 1;
+    return route.fulfill({ status: 501, contentType: 'application/json', body: JSON.stringify({ detail: { retryable: false } }) });
+  });
+
+  await page.goto('/#/chat');
+  const start = page.getByRole('button', { name: 'Start dictation' });
+  await expect(start).toBeVisible({ timeout: 10_000 });
+  await start.click();
+
+  await expect(page.getByText(/trinaxai update/).first()).toBeVisible();
+  await expect(start).toBeVisible();
+  // A missing transcriber is not retried in a loop.
+  await page.waitForTimeout(2_000);
+  expect(sttRequests).toBe(1);
 });

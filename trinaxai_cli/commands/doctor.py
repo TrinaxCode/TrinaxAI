@@ -108,6 +108,51 @@ def _ollama_api_ok(base_url: str = "http://127.0.0.1:11434") -> bool:
         return False
 
 
+# Runs inside the installation's own interpreter: the CLI may live in another environment.
+_VOICE_PROBE = "import json\nfrom app.services.voice_service import voice_status\nprint(json.dumps(voice_status()))"
+_VOICE_PROBE_TIMEOUT = 30
+_VOICE_REPAIR = "trinaxai setup, then choose repair"
+
+
+def _installation_python(root: Any) -> str:
+    for candidate in (root / ".venv" / "bin" / "python", root / ".venv" / "Scripts" / "python.exe"):
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable
+
+
+def _voice_check(root: Any) -> tuple[bool, str]:
+    """Report the speech-to-text and text-to-speech backends, and the command that repairs them."""
+    if root is None:
+        return False, "installation not found; fix: trinaxai setup"
+    try:
+        result = subprocess.run(
+            [_installation_python(root), "-c", _VOICE_PROBE],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=_VOICE_PROBE_TIMEOUT,
+            check=False,
+        )
+        lines = (result.stdout or "").strip().splitlines() if result.returncode == 0 else []
+        status = json.loads(lines[-1]) if lines else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        status = None
+    if not isinstance(status, dict):
+        return False, "cannot determine the voice backends; fix: trinaxai update"
+    stt = status.get("stt") or "missing"
+    tts = status.get("tts") or "missing"
+    detail = f"STT {stt}, TTS {tts}"
+    if stt != "missing" and tts != "missing":
+        return True, detail
+    if _system.load_dotenv_values().get("TRINAXAI_INSTALL_VOICE") == "0":
+        return (
+            False,
+            f"{detail}; voice was skipped at install (--no-voice); fix: TRINAXAI_INSTALL_VOICE=1 trinaxai update",
+        )
+    return False, f"{detail}; fix: {status.get('fix') or 'trinaxai update'} (or {_VOICE_REPAIR})"
+
+
 def run(args: Any, client: Any, ui: Any, config: Any) -> int:
     checks: list[dict[str, Any]] = []
     json_output = bool(getattr(args, "json", False))
@@ -205,6 +250,9 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
             )
     except Exception as exc:
         add("Services", False, str(exc), critical=True)
+
+    voice_ok, voice_detail = _voice_check(root)
+    add("Voice", voice_ok, voice_detail, status="OK" if voice_ok else "WARN")
 
     try:
         from trinaxai_agent.tools import shell_sandbox_status

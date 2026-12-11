@@ -38,6 +38,7 @@ def test_manifest_exposes_only_cli_and_development_dependencies() -> None:
         "httpx>=0.28.1",
         "prompt-toolkit>=3.0.48",
         "rich>=13.0",
+        "textual>=8.2",
     ]
     optional = manifest.split("[project.optional-dependencies]", 1)[1].split("\n[", 1)[0]
     assert re.findall(r"(?m)^([A-Za-z0-9_-]+)\s*=", optional) == ["voice", "dev"]

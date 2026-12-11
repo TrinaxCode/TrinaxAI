@@ -29,6 +29,40 @@ export interface AudioRecorder {
   cancel: () => void;
 }
 
+type AudioContextConstructor = typeof AudioContext;
+
+function audioContextConstructor(): AudioContextConstructor | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return window.AudioContext
+    || (window as typeof window & { webkitAudioContext?: AudioContextConstructor }).webkitAudioContext;
+}
+
+// Safari keeps an AudioContext created outside a user gesture suspended, which silences the
+// analyser (no end-of-turn detection) on every turn after the first. A call creates and resumes
+// one context inside its starting gesture and every recorder of that call reuses it.
+let sharedAudioContext: AudioContext | null = null;
+
+/** Call from a user gesture (starting a call or dictation) so later recordings can detect silence. */
+export function unlockAudioCapture(): void {
+  try {
+    if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+      const AudioContextCtor = audioContextConstructor();
+      if (!AudioContextCtor) return;
+      sharedAudioContext = new AudioContextCtor();
+    }
+    if (sharedAudioContext.state !== 'running') void Promise.resolve(sharedAudioContext.resume()).catch(() => undefined);
+  } catch {
+    sharedAudioContext = null;
+  }
+}
+
+/** Close the shared context when the call or dictation ends. */
+export function releaseAudioCapture(): void {
+  const context = sharedAudioContext;
+  sharedAudioContext = null;
+  void context?.close().catch(() => undefined);
+}
+
 let activeRecorder: AudioRecorder | null = null;
 let pendingRecorder: { cancelled: boolean } | null = null;
 
@@ -86,13 +120,26 @@ async function createAudioRecorder(
   let mediaRecorder: MediaRecorder;
   let audioCtx: AudioContext | undefined;
   let analyser: AnalyserNode;
+  let source: MediaStreamAudioSourceNode | undefined;
+  const shared = sharedAudioContext && sharedAudioContext.state !== 'closed' ? sharedAudioContext : null;
+  // A context of our own is closed with the recording; the shared one outlives it.
+  const releaseContext = () => {
+    if (shared) {
+      try { source?.disconnect(); } catch { /* already disconnected */ }
+    } else {
+      void audioCtx?.close().catch(() => undefined);
+    }
+  };
   try {
     mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-    const AudioContextCtor = window.AudioContext
-      || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextCtor) throw new Error('audioContextUnsupported');
-    audioCtx = new AudioContextCtor();
-    const source = audioCtx.createMediaStreamSource(stream);
+    if (shared) {
+      audioCtx = shared;
+    } else {
+      const AudioContextCtor = audioContextConstructor();
+      if (!AudioContextCtor) throw new Error('audioContextUnsupported');
+      audioCtx = new AudioContextCtor();
+    }
+    source = audioCtx.createMediaStreamSource(stream);
     analyser = audioCtx.createAnalyser();
     source.connect(analyser);
     // Mobile browsers commonly create AudioContext in "suspended" state.
@@ -105,7 +152,7 @@ async function createAudioRecorder(
       ]);
     }
   } catch (error) {
-    void audioCtx?.close().catch(() => undefined);
+    releaseContext();
     stream.getTracks().forEach((track) => track.stop());
     throw error;
   }
@@ -138,7 +185,7 @@ async function createAudioRecorder(
     if (startWatchdog) { clearTimeout(startWatchdog); startWatchdog = 0; }
     if (maxDurationTimer) { clearTimeout(maxDurationTimer); maxDurationTimer = 0; }
     if (rafId) cancelAnimationFrame(rafId);
-    void audioCtx.close().catch(() => undefined);
+    releaseContext();
     audioTracks.forEach((track) => track.removeEventListener('ended', onTrackEnded));
     stream.getTracks().forEach((t) => t.stop());
   };

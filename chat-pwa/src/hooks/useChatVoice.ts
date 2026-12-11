@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react';
-import { startAudioRecorder, type AudioRecorder } from '../utils/audioRecorder';
+import { releaseAudioCapture, startAudioRecorder, unlockAudioCapture, type AudioRecorder } from '../utils/audioRecorder';
 import { audioManager } from '../services/audioManager';
-import { cleanSpeechText as toSpeakableText, detectBackendVoice, detectSpeechRecognition, detectSpeechSynthesis, pickBestVoice, shouldStopBackendVoice, speakBackend, stopBackendSpeech, takeSpeechChunk, transcribeAudio } from '../services/voice';
+import { cleanSpeechText as toSpeakableText, detectBackendVoice, detectSpeechRecognition, detectSpeechSynthesis, isSttUnavailable, pickBestVoice, releaseBackendAudio, shouldStopBackendVoice, speakBackend, stopBackendSpeech, sttUnavailableMessage, takeSpeechChunk, transcribeAudio, unlockBackendAudio } from '../services/voice';
 import type { ToastOptions } from '../components/Toast';
 import type { TranslationKey } from '../i18n/translations';
 import type { ChatMessage } from '../lib/api';
@@ -18,6 +18,15 @@ export type ChatSendOptions = {
 };
 
 type ToastType = 'success' | 'error' | 'info' | 'warning';
+
+/** Microphone errors that retrying cannot fix: no permission, or no microphone at all. */
+function fatalMicrophoneError(error: unknown): 'voiceMicPermissionDenied' | 'voiceNoMicrophone' | null {
+  // jsdom's (and some browsers') DOMException does not inherit from Error: read the name directly.
+  const name = error && typeof error === 'object' && 'name' in error ? String((error as { name: unknown }).name) : '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'voiceMicPermissionDenied';
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'voiceNoMicrophone';
+  return null;
+}
 
 interface ToastApi {
   toast: (message: string, type?: ToastType, options?: ToastOptions) => void;
@@ -74,6 +83,13 @@ export function useChatVoice({
   const backendRecorderRunRef = useRef(0);
   const backendVoiceRetryRef = useRef(0);
   const backendTranscriptionAbortRef = useRef<AbortController | null>(null);
+  // Native recognition failed this session ('network', 'service-not-allowed', 'language-not-supported'),
+  // so turns record locally; "blocked" marks the failures the browser cannot recover from.
+  const nativeRecognitionDownRef = useRef(false);
+  const nativeRecognitionBlockedRef = useRef(false);
+  // The local transcriber answered 501/503, so turns use the browser recognizer instead.
+  const backendSttDownRef = useRef(false);
+  const nativeCaptureRef = useRef<(continuous: boolean, submit?: boolean) => void>(() => {});
   const voiceSupported = detectSpeechRecognition();
   const secureVoiceContext = typeof window !== 'undefined'
     && (window.isSecureContext || ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname));
@@ -184,8 +200,33 @@ export function useChatVoice({
             } else if (manualDictationRef.current) {
               queueVoiceRestart(500, true);
             }
-          } catch {
+          } catch (error) {
             if (transcriptionController.signal.aborted || runId !== backendRecorderRunRef.current) return;
+            if (isSttUnavailable(error)) {
+              if (continuous ? !callModeRef.current : !manualDictationRef.current) return;
+              const message = sttUnavailableMessage(t, error.status);
+              if (detectSpeechRecognition() && !nativeRecognitionBlockedRef.current) {
+                // Chrome and Safari can still recognize speech themselves: keep the call going with them.
+                backendSttDownRef.current = true;
+                nativeRecognitionDownRef.current = false;
+                showVoiceToast(message, 'warning');
+                nativeCaptureRef.current(continuous, submit);
+              } else if (error.status === 503) {
+                // The model is still downloading: listen again later without counting it as a failure.
+                showVoiceToast(message, 'warning');
+                queueVoiceRestart(3000, !continuous);
+              } else {
+                if (continuous) {
+                  setCallMode(false);
+                  callModeRef.current = false;
+                } else {
+                  manualDictationRef.current = false;
+                }
+                releaseWakeLock();
+                showVoiceToast(message, 'error');
+              }
+              return;
+            }
             showVoiceToast(t('voiceRecognitionFailed'), 'warning');
             if (continuous && callModeRef.current) queueBackendRetry(900);
             else if (manualDictationRef.current) queueBackendRetry(900, true);
@@ -197,9 +238,9 @@ export function useChatVoice({
           if (runId !== backendRecorderRunRef.current) return;
           setListening(false);
           backendRecorderRef.current = null;
-          const permissionDenied = ['NotAllowedError', 'SecurityError'].includes(error.name);
-          showVoiceToast(permissionDenied ? t('voiceMicPermissionDenied') : t('voiceRecognitionFailed'), permissionDenied ? 'error' : 'warning');
-          if (permissionDenied) {
+          const fatal = fatalMicrophoneError(error);
+          showVoiceToast(fatal ? t(fatal) : t('voiceRecognitionFailed'), fatal ? 'error' : 'warning');
+          if (fatal) {
             setCallMode(false);
             callModeRef.current = false;
             manualDictationRef.current = false;
@@ -216,9 +257,9 @@ export function useChatVoice({
     } catch (err: unknown) {
       if (runId !== backendRecorderRunRef.current) return;
       setListening(false);
-      const permissionDenied = err instanceof DOMException && ['NotAllowedError', 'SecurityError'].includes(err.name);
-      showVoiceToast(permissionDenied ? t('voiceMicPermissionDenied') : t('voiceRecognitionFailed'), permissionDenied ? 'error' : 'warning');
-      if (permissionDenied) {
+      const fatal = fatalMicrophoneError(err);
+      showVoiceToast(fatal ? t(fatal) : t('voiceRecognitionFailed'), fatal ? 'error' : 'warning');
+      if (fatal) {
         setCallMode(false);
         callModeRef.current = false;
         manualDictationRef.current = false;
@@ -337,6 +378,8 @@ export function useChatVoice({
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel();
     } catch { /* ignore */ }
     stopBackendSpeech();
+    releaseBackendAudio();
+    releaseAudioCapture();
   }, [releaseWakeLock, stopTtsPump]);
 
   useEffect(() => () => cleanupVoiceResources(), [cleanupVoiceResources]);
@@ -688,8 +731,10 @@ export function useChatVoice({
       // `service-not-allowed` when Dictation/Siri is off (the usual state of a new Mac), and
       // Chrome reports `language-not-supported` for locales it cannot recognise. The microphone
       // recorder and the local transcriber still work, so switch instead of giving up.
-      if (['network', 'service-not-allowed', 'language-not-supported'].includes(error) && detectBackendVoice()) {
+      if (['network', 'service-not-allowed', 'language-not-supported'].includes(error) && detectBackendVoice() && !backendSttDownRef.current) {
         stopAfterError = true;
+        nativeRecognitionDownRef.current = true;
+        if (error !== 'network') nativeRecognitionBlockedRef.current = true;
         recognitionRunRef.current += 1;
         try { rec.abort(); } catch { /* already ended */ }
         recognitionRef.current = null;
@@ -734,7 +779,11 @@ export function useChatVoice({
   }, [inputRef, queueVoiceRestart, releaseWakeLock, sendTextRef, setInput, secureVoiceContext, showVoiceToast, startBackendVoiceCapture, streaming, t, voiceLang, voiceSupported]);
 
   useEffect(() => {
-    startVoiceRef.current = voiceSupported ? startVoiceCapture : startBackendVoiceCapture;
+    nativeCaptureRef.current = startVoiceCapture;
+    startVoiceRef.current = (continuous: boolean, submit?: boolean) => {
+      if (voiceSupported && (backendSttDownRef.current || !nativeRecognitionDownRef.current)) startVoiceCapture(continuous, submit);
+      else void startBackendVoiceCapture(continuous, submit);
+    };
   }, [startBackendVoiceCapture, startVoiceCapture, voiceSupported]);
 
   const cancelPendingCapture = useCallback(() => {
@@ -757,6 +806,7 @@ export function useChatVoice({
 
   const stopDictation = useCallback(() => {
     cancelPendingCapture();
+    if (!callModeRef.current) releaseAudioCapture();
     audioManager.play('stt-off');
   }, [cancelPendingCapture]);
 
@@ -782,9 +832,16 @@ export function useChatVoice({
     setCallMode(true);
     callModeRef.current = true;
     backendVoiceRetryRef.current = 0;
+    nativeRecognitionDownRef.current = false;
+    nativeRecognitionBlockedRef.current = false;
+    backendSttDownRef.current = false;
     requestWakeLock();
+    // Browsers only allow audio started from a user gesture: unlock the spoken replies (native and
+    // backend) and the microphone analyser now, whichever recognizer the call ends up using.
+    unlockSpeech();
+    unlockBackendAudio();
+    unlockAudioCapture();
     if (voiceSupported) {
-      unlockSpeech();
       startVoiceCapture(true);
     } else {
       void startBackendVoiceCapture(true);
@@ -802,6 +859,10 @@ export function useChatVoice({
     }
     manualDictationRef.current = true;
     backendVoiceRetryRef.current = 0;
+    nativeRecognitionDownRef.current = false;
+    nativeRecognitionBlockedRef.current = false;
+    backendSttDownRef.current = false;
+    unlockAudioCapture();
     if (voiceSupported) startVoiceCapture(false, false);
     else void startBackendVoiceCapture(false, false);
   }, [secureVoiceContext, showVoiceToast, startBackendVoiceCapture, startVoiceCapture, t, voiceSupported]);

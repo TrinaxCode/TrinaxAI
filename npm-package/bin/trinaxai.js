@@ -69,6 +69,7 @@ Setup options:
   --profile 8gb|16gb|32gb|64gb
   --install-dir PATH          Where to install the application
   --no-models                 Prepare models later
+  --no-voice                  Skip voice (speech-to-text and call mode)
   --no-start, --no-autostart, --no-auto-update
   --lan-access                Let other devices on your local network open TrinaxAI
   --no-lan-access             Use TrinaxAI on this computer only (default)
@@ -127,6 +128,7 @@ Opciones de instalación:
   --profile 8gb|16gb|32gb|64gb
   --install-dir RUTA          Dónde instalar la aplicación
   --no-models                 Preparar los modelos más tarde
+  --no-voice                  No instalar la voz (dictado y modo llamada)
   --no-start, --no-autostart, --no-auto-update
   --lan-access                Permitir que otros dispositivos de tu red local abran TrinaxAI
   --no-lan-access             Usar TrinaxAI solo en este equipo (por defecto)
@@ -284,6 +286,7 @@ function setupArgs(args, platform = process.platform, language = "en") {
     ["--interactive", windows ? "-Interactive" : "--interactive"],
     ["--no-models", windows ? "-NoModels" : "--no-models"],
     ["--no-vision", windows ? "-NoVision" : "--no-vision"],
+    ["--no-voice", windows ? "-NoVoice" : "--no-voice"],
     ["--no-autostart", windows ? "-NoAutostart" : "--no-autostart"],
     ["--no-auto-update", windows ? "-NoAutoUpdate" : "--no-auto-update"],
     ["--no-start", windows ? "-NoStart" : "--no-start"],

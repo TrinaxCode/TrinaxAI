@@ -49,6 +49,7 @@ Pasa opciones después de setup cuando necesites cambiar el flujo predeterminado
 
 ~~~bash
 trinaxai setup --no-models
+trinaxai setup --no-voice     # sin dictado ni modo llamada
 trinaxai setup --no-start
 trinaxai setup --profile 16gb
 trinaxai setup --language es
