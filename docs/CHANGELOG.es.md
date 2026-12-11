@@ -18,6 +18,9 @@ el formato de [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Sin publicar]
 
+- Se actualizan los modelos locales de cada perfil y se agrega `128gb` para estaciones de trabajo. Los modelos en la nube requieren una selección explícita y se identifican como remotos.
+- El índice registra el modelo y la dimensión de sus embeddings. Si cambian, se bloquea la búsqueda vectorial hasta que `trinaxai index <carpeta>` regenere los vectores derivados.
+
 ## [1.5.2] — 2026-12-05
 
 ### Corregido

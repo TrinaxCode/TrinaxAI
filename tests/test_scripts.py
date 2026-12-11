@@ -423,21 +423,19 @@ def test_installers_share_conservative_profile_thresholds_and_preserve_models() 
     for script in (posix, windows):
         assert "detect_hardware" in script
         assert "model_recommendations" in script
-        assert '"8gb", "16gb", "32gb", "64gb"' in script
-    assert "qwen3.5:35b qwen3-coder:30b" in setup
-    assert "qwen3.5:4b qwen3.5:9b" in setup
-    assert "qwen3-embedding:4b qwen3.5:4b" in setup
+        assert "requested in VALID_PROFILES" in script
+    assert "trinaxai.model_profiles --profile" in setup
     assert "ollama rm" not in setup
 
 
 def test_windows_installer_uses_canonical_profiles_and_embedding_fleet() -> None:
     windows = (ROOT / "install.ps1").read_text(encoding="utf-8")
 
-    assert 'ValidateSet("8gb", "16gb", "32gb", "64gb"' in windows
+    assert 'ValidateSet("8gb", "16gb", "32gb", "64gb", "128gb"' in windows
     assert '"detected_profile"' in windows
     assert "select_profile" in windows
     assert "TRINAXAI_PROFILE=$Profile" in windows
-    assert "qwen3-embedding:8b" not in windows
+    assert "EMBEDDING_DEFAULTS[embed]" in windows
 
 
 def test_git_bash_installer_forwards_custom_install_directory_to_powershell() -> None:
@@ -484,7 +482,7 @@ def test_installers_delegate_light_models_to_canonical_profile_matrix() -> None:
     for script_name in ("install.ps1", "install.sh"):
         script = (ROOT / script_name).read_text(encoding="utf-8")
         assert "model_recommendations" in script
-        assert "qwen3-embedding:0.6b" in script
+        assert "EMBEDDING_DEFAULTS[embed]" in script
 
 
 def test_profile_model_fallback_lists_do_not_repeat_models() -> None:
@@ -502,8 +500,8 @@ def test_release_model_matrix_is_synced_to_updates_env_and_continue() -> None:
     continue_config = (ROOT / "continue-config.yaml").read_text(encoding="utf-8")
 
     assert "qwen3.5:4b" in env and "qwen2.5-coder:0.5b" not in env
-    assert "TRINAXAI_MODEL_CODE" in updates
-    assert "qwen3-coder:30b" in continue_config
+    assert updates.count("trinaxai.model_profiles") >= 2
+    assert "model: gemma4:e4b" in continue_config
 
 
 def test_windows_update_and_uninstall_scripts_exist() -> None:

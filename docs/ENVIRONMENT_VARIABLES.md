@@ -126,7 +126,7 @@ FastAPI application options.
 | `TRINAXAI_GEN_TEMPERATURE_EXPLAIN` | `0.4` | Temperature override for explanations. |
 | `TRINAXAI_GEN_TEMPERATURE_GROUNDED_QA` | `0.0` | Temperature override for grounded RAG answers. |
 | `TRINAXAI_GEN_TEMPERATURE_<REGIME>` | regime-derived | General form consumed by the generation preset loader. |
-| `TRINAXAI_EMBED_PRESET` | profile-derived | Embedding preset: `balanced` (0.6B), `quality` (4B), `lite`, or `fast`. Legacy `max` values migrate to `quality`. |
+| `TRINAXAI_EMBED_PRESET` | profile-derived | Embedding preset: `balanced` (0.6B), `quality` (4B), `large` (8B), `lite`, or `fast`. Legacy `max` values migrate to `quality`. |
 | `TRINAXAI_EMBED` | preset-derived | Ollama embedding model. Changing it requires reindexing. |
 | `TRINAXAI_EMBED_DIMS` | preset-derived | Embedding vector dimensions. Changing it requires reindexing. |
 | `TRINAXAI_EMBED_WORKERS` | profile-derived | Concurrent embedding requests. |
@@ -285,7 +285,7 @@ changing them. Non-`VITE_*` proxy targets are read by the production gateway at 
 | `VITE_TRINAXAI_REPO_URL` | project repository | Repository link displayed by the PWA. |
 | `VITE_TRINAXAI_DOCS_URL` | repository README | Documentation link displayed by the PWA. |
 | `TRINAXAI_VISION_MODEL` | `qwen3.5:4b` | CLI vision model used for image analysis when no model is passed explicitly. |
-| `VITE_TRINAXAI_VISION_MODEL` | `qwen3.5:4b` | Model used for OCR, screenshots, documents, and general image analysis; downloaded on first image analysis if missing. |
+| `VITE_TRINAXAI_VISION_MODEL` | `gemma4:e4b` | Model used for OCR, screenshots, documents, and general image analysis; downloaded on first image analysis if missing. |
 | `VITE_TRINAXAI_KEEP_ALIVE` | `10m` | Direct-chat Ollama keep-alive sent by the browser. |
 
 ## Install, update, backup, and lifecycle controls

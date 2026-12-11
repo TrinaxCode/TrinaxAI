@@ -29,11 +29,25 @@ prompt de explicación RAG en español, `num_ctx=2048`, `num_predict=96`,
 
 El modelo Granite y los modelos coder heredados, aunque más rápidos, tradujeron
 o expandieron mal “RAG” en esta ejecución. `qwen3.5:2b` conservó el concepto y
-responde bien a solicitudes triviales; `qwen3.5:4b` es el valor predeterminado
+responde bien a solicitudes triviales; `qwen3.5:4b` era el valor predeterminado
 general, de código y profundo para 16 GB. El modelo 0.8B fue retirado del routing:
 es rápido, pero preguntas breves de identidad y proyecto pueden hacer que mezcle
 los hechos proporcionados. `qwen3.5:2b` es la ruta de chat compatible más pequeña.
 La revisión de la salida es cualitativa y depende del prompt.
+
+## Evaluación actual del agente
+
+Evaluación local en Apple M4 con 16 GB: [script](../scripts/eval_agent_models.py), 22 tareas con dos intentos por modelo. Las cifras siguientes son puntuaciones agregadas.
+
+| Modelo | Puntuación |
+| --- | ---: |
+| `gemma4:e4b` | 100.00 |
+| `mimo-v2.6:9b` | 94.47 |
+| `lfm3:1.7b` | 90.32 |
+| `qwen3.5:2b` | 81.79 |
+| `qwen3.5:4b` | 81.32 |
+
+Los modelos más grandes no se probaron en ese equipo. Los proveedores informan 76,6 en SWE-bench Verified para [Flint 1.1](https://ollama.com/library/flint-1.1) y 70,58 en MTEB multilingüe para [Qwen3-Embedding 8B](https://huggingface.co/Qwen/Qwen3-Embedding-8B). [Qwen4](https://ollama.com/library/qwen4) anuncia un contexto de un millón de tokens. Flint 1.1, Qwen4, [Gemma 4](https://huggingface.co/google/gemma-4-26B-A4B-it), [Qwen3.8](https://huggingface.co/Qwen/Qwen3.8-27B) y [Qwen3.5 122B](https://huggingface.co/Qwen/Qwen3.5-122B-A10B) publican sus pesos bajo Apache-2.0.
 
 ## Elección de embeddings
 

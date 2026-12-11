@@ -754,9 +754,9 @@ def check_release_contract() -> list[str]:
     windows_installer = ROOT / "install.ps1"
     if windows_installer.is_file():
         text = windows_installer.read_text(encoding="utf-8", errors="ignore")
-        if 'ValidateSet("8gb", "16gb", "32gb", "64gb"' not in text:
+        if 'ValidateSet("8gb", "16gb", "32gb", "64gb", "128gb"' not in text:
             errors.append("install.ps1 does not expose the canonical hardware profiles")
-        if "qwen3-embedding:8b" in text or "TRINAXAI_PROFILE=$Profile" not in text:
+        if "EMBEDDING_DEFAULTS[embed]" not in text or "TRINAXAI_PROFILE=$Profile" not in text:
             errors.append("install.ps1 hardware profile/model configuration is stale")
     settings = ROOT / "chat-pwa/src/components/Settings.tsx"
     if settings.is_file() and "qwen3-embedding:8b" in settings.read_text(encoding="utf-8", errors="ignore"):

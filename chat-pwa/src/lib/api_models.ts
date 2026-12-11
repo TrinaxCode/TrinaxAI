@@ -5,7 +5,6 @@ import { thinkingModeEnabled } from './api_types';
 import type { ChatMessage } from './api_types';
 
 /** Specialized model for OCR, screenshots and image analysis. */
-const VISION_MODEL = import.meta.env.VITE_TRINAXAI_VISION_MODEL || 'qwen3.5:4b';
 const OLLAMA_KEEP_ALIVE_KEY = 'tc-keep-alive';
 export const OLLAMA_KEEP_ALIVE_DEFAULT = import.meta.env.VITE_TRINAXAI_KEEP_ALIVE || '10m';
 export const MODEL_KEYS = [
@@ -17,42 +16,34 @@ export const MODEL_KEYS = [
   'tc-models-fast',
 ] as const;
 export type ModelSettingKey = typeof MODEL_KEYS[number];
-export type ModelPreset = '8gb' | '16gb' | '32gb' | '64gb';
-export const MODEL_PRESETS: Record<ModelPreset, Record<ModelSettingKey, string>> = {
-  '8gb': {
-    'tc-models-chat': 'qwen3.5:2b',
-    'tc-models-deep': 'qwen3.5:2b',
-    'tc-models-vision': 'qwen3.5:2b',
-    'tc-models-embed': 'qwen3-embedding:0.6b',
-    'tc-models-code': 'qwen3.5:2b',
-    'tc-models-fast': 'qwen3.5:2b',
-  },
-  '16gb': {
-    'tc-models-chat': 'qwen3.5:4b',
-    'tc-models-deep': 'qwen3.5:4b',
-    'tc-models-vision': 'qwen3.5:4b',
-    'tc-models-embed': 'qwen3-embedding:0.6b',
-    'tc-models-code': 'qwen3.5:4b',
-    'tc-models-fast': 'qwen3.5:2b',
-  },
-  '32gb': {
-    'tc-models-chat': 'qwen3.5:9b',
-    'tc-models-deep': 'qwen3.5:9b',
-    'tc-models-vision': 'qwen3.5:9b',
-    'tc-models-embed': 'qwen3-embedding:4b',
-    'tc-models-code': 'qwen3.5:9b',
-    'tc-models-fast': 'qwen3.5:4b',
-  },
-  '64gb': {
-    'tc-models-chat': 'qwen3.5:35b',
-    'tc-models-deep': 'qwen3.5:35b',
-    'tc-models-vision': 'qwen3.5:35b',
-    'tc-models-embed': 'qwen3-embedding:4b',
-    'tc-models-code': 'qwen3-coder:30b',
-    'tc-models-fast': 'qwen3.5:4b',
-  },
-};
+// Mirror of PROFILE_MODELS in trinaxai/core.py for offline onboarding.
+const PROFILE_MODELS = {
+  '8gb': ['qwen3.5:2b', 'qwen3.5:2b', 'qwen3.5:2b', 'qwen3-embedding:0.6b'],
+  '16gb': ['gemma4:e4b', 'gemma4:e4b', 'qwen3.5:2b', 'qwen3-embedding:4b'],
+  '32gb': ['gemma4:26b', 'qwen3.8:27b', 'gemma4:e4b', 'qwen3-embedding:8b'],
+  '64gb': ['qwen4:35b-a3b', 'flint-1.1:40b-a2b', 'gemma4:e4b', 'qwen3-embedding:8b'],
+  '128gb': ['qwen3.5:122b-a10b', 'flint-1.1:40b-a2b', 'gemma4:26b', 'qwen3-embedding:8b'],
+} as const;
+export type ModelPreset = keyof typeof PROFILE_MODELS;
+export const MODEL_PRESETS = Object.fromEntries(
+  Object.entries(PROFILE_MODELS).map(([profile, [chat, code, fast, embed]]) => [profile, {
+    'tc-models-chat': chat,
+    'tc-models-deep': chat,
+    'tc-models-vision': chat,
+    'tc-models-embed': embed,
+    'tc-models-code': code,
+    'tc-models-fast': fast,
+  }]),
+) as Record<ModelPreset, Record<ModelSettingKey, string>>;
 export const DEFAULT_MODEL_SETTINGS = MODEL_PRESETS['16gb'];
+export const CLOUD_MODELS = ["kimi-k3.1-pro:cloud", "glm-5.4:cloud", "deepseek-v4.1-flash:cloud"] as const;
+const isCloudModel = (model: string) => /:cloud$/i.test(model);
+
+let nextCloudModel: string | undefined;
+export function selectCloudChatModel(model: string): void {
+  nextCloudModel = CLOUD_MODELS.find((entry) => entry === model);
+}
+
 const MANAGED_MODELS_KEY = 'tc-managed-ollama-models';
 const OLLAMA_PULL_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -260,9 +251,9 @@ export function modelSetting(key: string, fallback: string): string {
     // Migrate defaults that were removed after the local Qwen3.5 benchmark.
     // This prevents stale shared/local state from routing chat to a deleted
     // model (and then incorrectly falling back to a coder model).
-    if (key === 'tc-models-chat' && value === 'qwen3:4b-instruct-2507-q4_K_M') return 'qwen3.5:4b';
+    if (key === 'tc-models-chat' && value === 'qwen3:4b-instruct-2507-q4_K_M') return DEFAULT_MODEL_SETTINGS['tc-models-chat'];
     if (key === 'tc-models-fast' && value === 'qwen3:4b-instruct-2507-q4_K_M') return DEFAULT_MODEL_SETTINGS[key];
-    return value;
+    return isCloudModel(value) ? fallback : value;
   } catch {
     return fallback;
   }
@@ -482,7 +473,13 @@ export function routeOllamaModel(text: string, messages: ChatMessage[] = []): st
  * not present, fall back to an installed one, preferring the general chat model.
  */
 export async function resolveTextModel(candidate: string): Promise<string> {
-  const models = await availableOllamaModels();
+  if (nextCloudModel) {
+    const selected = nextCloudModel;
+    nextCloudModel = undefined;
+    return selected;
+  }
+  if (isCloudModel(candidate)) candidate = DEFAULT_MODEL_SETTINGS['tc-models-chat'];
+  const models = (await availableOllamaModels()).filter((model) => !isCloudModel(model));
   const codeModel = modelSetting('tc-models-code', DEFAULT_MODEL_SETTINGS['tc-models-code']);
   const role = candidate === codeModel ? 'code' : 'text';
   if (lastResolvedTextModel && lastResolvedTextModel.role === role
@@ -519,7 +516,7 @@ export async function resolveAgentModel(candidate: string): Promise<string> {
   const codeModel = modelSetting('tc-models-code', DEFAULT_MODEL_SETTINGS['tc-models-code']);
   const chatModel = modelSetting('tc-models-chat', DEFAULT_MODEL_SETTINGS['tc-models-chat']);
   await availableOllamaModels();
-  const supportsAgentTools = (model: string) => !/^qwen2\.5-coder:/i.test(model)
+  const supportsAgentTools = (model: string) => !isCloudModel(model) && !/^qwen2\.5-coder:/i.test(model)
     && (ollamaModelCapabilities.get(model)?.has('tools')
       || ollamaModelCapabilities.get(`${model}:latest`)?.has('tools'));
   if (supportsAgentTools(candidate)) {
@@ -596,12 +593,14 @@ export async function resolveVisionModel(_text: string): Promise<string> {
   // Vision is latency-sensitive and only runs for attached images. Respect the
   // configured lightweight model even when an older, much larger VL model is
   // already installed; ensureOllamaModel downloads it on first use.
-  const configured = modelSetting('tc-models-vision', VISION_MODEL);
+  const override = String(import.meta.env.VITE_TRINAXAI_VISION_MODEL || '');
+  const defaultModel = override && !isCloudModel(override) ? override : DEFAULT_MODEL_SETTINGS['tc-models-vision'];
+  const configured = modelSetting('tc-models-vision', defaultModel);
   const models = await availableOllamaModels();
   if (!models.length || hasModel(models, configured)) return configured;
   // qwen3.5:2b is a valid vision model for the 16 GB fleet. Prefer it over an
   // error when the larger configured model was removed or is still downloading.
-  const fallback = [DEFAULT_MODEL_SETTINGS['tc-models-fast'], 'qwen3.5:2b']
+  const fallback = [DEFAULT_MODEL_SETTINGS['tc-models-fast']]
     .find((candidate) => hasModel(models, candidate)
       && (ollamaModelCapabilities.get(candidate)?.has('vision') || ollamaModelCapabilities.get(`${candidate}:latest`)?.has('vision')));
   return fallback || configured;

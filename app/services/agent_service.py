@@ -337,11 +337,11 @@ def _resolve_model(requested: str | None, messages: list[dict] | None = None) ->
         try:
             selected = config.route_model_for_messages(messages)
         except Exception:  # noqa: BLE001 - preserve the safe configured fallback
-            LOG.debug("Agent model auto-routing failed; using the general model", exc_info=True)
+            LOG.debug("Agent model auto-routing failed; using the profile code model", exc_info=True)
     if not selected:
-        selected = str(getattr(config, "MODEL_GENERAL", None) or getattr(config, "LLM_MODEL", "qwen3.5:4b"))
+        selected = config.MODEL_CODE
     if selected.lower().startswith("qwen2.5-coder:"):
-        fallback = str(getattr(config, "MODEL_GENERAL", None) or getattr(config, "MODEL_DEEP", "qwen3.5:2b"))
+        fallback = config.MODEL_GENERAL
         LOG.info("Agent router replaced incompatible model %s with %s", selected, fallback)
         return fallback
     return selected

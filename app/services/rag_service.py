@@ -80,7 +80,6 @@ from .shared_runtime import (
     get_response_synthesizer,
     grounded_template,
     json,
-    no_index_message,
     os,
     request_language,
     run_in_threadpool,
@@ -95,9 +94,21 @@ from .shared_runtime import (
 from .shared_runtime import (
     _model_slots as _runtime_model_slots,
 )
+from .shared_runtime import no_index_message as _no_index_message
 
 _inference_process_lock = _runtime_inference_process_lock
 _model_slots = _runtime_model_slots
+
+
+def no_index_message(language: str) -> str:
+    from trinaxai.indexing.storage import configured_embedding_notice
+
+    try:
+        return configured_embedding_notice() or _no_index_message(language)
+    except (OSError, RuntimeError):
+        LOG.warning("Could not inspect the index embedding identity", exc_info=True)
+        return _no_index_message(language)
+
 
 EMPTY_COLLECTION_MSG = "The selected collection contains no indexed documents."
 NO_RELEVANT_RESULTS_MSG = "No relevant information was found in the selected collection."

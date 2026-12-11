@@ -141,13 +141,13 @@ class AgentServiceHelperTests(unittest.TestCase):
         # Falls back to a configured model when not requested.
         self.assertTrue(self.svc._resolve_model(None))
 
-    def test_resolve_model_keeps_tool_capable_general_model(self) -> None:
+    def test_resolve_model_defaults_to_profile_code_model(self) -> None:
         with (
             patch.object(self.svc.config, "MODEL_DEEP", "coder-deep"),
             patch.object(self.svc.config, "MODEL_CODE", "coder-small"),
             patch.object(self.svc.config, "MODEL_GENERAL", "chat-small"),
         ):
-            self.assertEqual(self.svc._resolve_model(None), "chat-small")
+            self.assertEqual(self.svc._resolve_model(None), "coder-small")
 
     def test_resolve_model_uses_shared_autorouter(self) -> None:
         messages = [{"role": "user", "content": "Corrige este componente de React"}]

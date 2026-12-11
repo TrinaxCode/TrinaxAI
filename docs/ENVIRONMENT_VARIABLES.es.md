@@ -26,7 +26,7 @@ Si un override provoca un fallo, usa la [guía de solución de problemas y recup
 | `TRINAXAI_HOME` | autodetectado | Raíz de instalación usada por la CLI, el gateway frontend y los scripts de ciclo de vida. |
 | `TRINAXAI_NPM_CACHE` | caché del usuario de la plataforma | **Instalador/actualizador:** caché de npm usado para las dependencias PWA. Defínelo si necesitas una ubicación personalizada propiedad del usuario; los scripts usan un caché temporal limpio si no pueden usarlo. |
 | `TRINAXAI_PYTHON` | Python actual | Ejecutable de Python usado por servicios y scripts de mantenimiento. |
-| `TRINAXAI_PROFILE` | autodetectado | Perfil: `8gb`, `16gb`, `32gb` o `64gb`. La detección CPU/RAM/GPU se guarda en `storage/hardware_profile.json`. |
+| `TRINAXAI_PROFILE` | autodetectado | Perfil: `8gb`, `16gb`, `32gb`, `64gb` o `128gb`. La detección CPU/RAM/GPU se guarda en `storage/hardware_profile.json`. |
 | `TRINAXAI_PERFORMANCE_MODE` | `fast` | Ajuste de ejecución: `fast`, `balanced` o `quality`. |
 | `TRINAXAI_THINKING_MODE` | `1` | Fallback del backend cuando el cliente omite `think`; `0` desactiva el razonamiento. La investigación queda fuera: `/v1/research` razona solo si `think` es `true`. |
 | `TRINAXAI_HOST` | `127.0.0.1` en la plantilla endurecida | Dirección de escucha de la API. Mantén FastAPI detrás del gateway del mismo host; no la publiques directamente. |
@@ -115,7 +115,7 @@ Estos valores los consume `compose.yaml`; son ajustes de despliegue, no opciones
 | `TRINAXAI_GEN_TEMPERATURE_EXPLAIN` | `0.4` | Override de temperatura para explicaciones. |
 | `TRINAXAI_GEN_TEMPERATURE_GROUNDED_QA` | `0.0` | Override de temperatura para respuestas RAG fundamentadas. |
 | `TRINAXAI_GEN_TEMPERATURE_<REGIME>` | derivado del régimen | Forma general que consume el cargador de presets de generación. |
-| `TRINAXAI_EMBED_PRESET` | derivado del perfil | Preset de embeddings: `balanced` (0.6B), `quality` (4B), `lite` o `fast`. Los valores legacy `max` migran a `quality`. |
+| `TRINAXAI_EMBED_PRESET` | derivado del perfil | Preset de embeddings: `balanced` (0.6B), `quality` (4B), `large` (8B), `lite` o `fast`. Los valores legacy `max` migran a `quality`. |
 | `TRINAXAI_EMBED` | derivado del preset | Modelo Ollama de embeddings. Cambiarlo requiere reindexar. |
 | `TRINAXAI_EMBED_DIMS` | derivado del preset | Dimensiones del vector de embeddings. Cambiarlo requiere reindexar. |
 | `TRINAXAI_EMBED_WORKERS` | derivado del perfil | Solicitudes de embeddings simultáneas. |
@@ -274,7 +274,7 @@ cambiarlas. Los destinos sin `VITE_*` se leen al ejecutar el gateway.
 | `VITE_TRINAXAI_REPO_URL` | repositorio del proyecto | Enlace al repositorio mostrado por la PWA. |
 | `VITE_TRINAXAI_DOCS_URL` | README del repositorio | Enlace documental mostrado por la PWA. |
 | `TRINAXAI_VISION_MODEL` | `qwen3.5:4b` | Modelo de visión usado por la CLI para analizar imágenes cuando no se indica otro explícitamente. |
-| `VITE_TRINAXAI_VISION_MODEL` | `qwen3.5:4b` | Modelo de visión para OCR, capturas, documentos e imágenes. |
+| `VITE_TRINAXAI_VISION_MODEL` | `gemma4:e4b` | Modelo de visión para OCR, capturas, documentos e imágenes. |
 | `VITE_TRINAXAI_KEEP_ALIVE` | `10m` | Keep-alive de Ollama enviado por el navegador. |
 
 ## Instalación, actualización, backup y ciclo de vida

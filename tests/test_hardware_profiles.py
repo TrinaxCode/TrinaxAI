@@ -33,16 +33,16 @@ def _hardware(ram_gb: int, *, vendor: str = "none", vram_gb: int | None = None, 
 
 
 def test_profiles_use_ram_and_gpu_together() -> None:
-    assert {"8gb", "16gb", "32gb", "64gb"} == VALID_PROFILES
+    assert {"8gb", "16gb", "32gb", "64gb", "128gb"} == VALID_PROFILES
 
     gpu_first = _hardware(8, vendor="nvidia", vram_gb=12)
     assert select_profile(gpu_first) == "32gb"
-    assert model_recommendations(gpu_first)["general"] == "qwen3.5:9b"
+    assert model_recommendations(gpu_first)["general"] == "gemma4:26b"
     assert model_recommendations(gpu_first, profile="8gb")["general"] == "qwen3.5:2b"
     assert recommended_ollama_gpu_layers(gpu_first) == 999
 
     cpu_first = _hardware(64, vendor="amd", vram_gb=2)
-    assert model_recommendations(cpu_first)["general"] == "qwen3.5:35b"
+    assert model_recommendations(cpu_first)["general"] == "qwen4:35b-a3b"
     assert recommended_ollama_gpu_layers(cpu_first) == 999
 
 
@@ -106,20 +106,20 @@ def test_detection_degrades_cleanly_without_a_gpu(monkeypatch) -> None:
 
 def test_unknown_vram_still_enables_ollama_gpu_offload() -> None:
     hardware = _hardware(16, vendor="nvidia")
-    assert model_recommendations(hardware)["general"] == "qwen3.5:4b"
+    assert model_recommendations(hardware)["general"] == "gemma4:e4b"
     assert recommended_ollama_gpu_layers(hardware) == 999
 
 
 def test_model_recommendations_cover_ram_vram_and_unified_memory() -> None:
     cases = [
         (_hardware(8), "qwen3.5:2b"),
-        (_hardware(8, vendor="amd", vram_gb=8), "qwen3.5:4b"),
-        (_hardware(8, vendor="nvidia", vram_gb=12), "qwen3.5:9b"),
-        (_hardware(16), "qwen3.5:4b"),
-        (_hardware(32), "qwen3.5:9b"),
-        (_hardware(64), "qwen3.5:35b"),
-        (_hardware(32, vendor="apple", unified=True), "qwen3.5:9b"),
-        (_hardware(64, vendor="apple", unified=True), "qwen3.5:35b"),
+        (_hardware(8, vendor="amd", vram_gb=8), "gemma4:e4b"),
+        (_hardware(8, vendor="nvidia", vram_gb=12), "gemma4:26b"),
+        (_hardware(16), "gemma4:e4b"),
+        (_hardware(32), "gemma4:26b"),
+        (_hardware(64), "qwen4:35b-a3b"),
+        (_hardware(32, vendor="apple", unified=True), "gemma4:26b"),
+        (_hardware(64, vendor="apple", unified=True), "qwen4:35b-a3b"),
     ]
     for hardware, model in cases:
         assert model_recommendations(hardware)["general"] == model
@@ -130,7 +130,7 @@ def test_cpu_caps_large_ram_profile_without_a_gpu() -> None:
     hardware["cpu"] = {"model": "Small CPU", "cores": 4}
 
     assert select_profile(hardware) == "16gb"
-    assert model_recommendations(hardware)["general"] == "qwen3.5:4b"
+    assert model_recommendations(hardware)["general"] == "gemma4:e4b"
 
 
 def test_legacy_profile_values_migrate_and_never_persist(tmp_path) -> None:

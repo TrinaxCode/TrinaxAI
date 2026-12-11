@@ -564,15 +564,10 @@ update_voice_dependencies() {
 }
 
 configured_models() {
+  local models
+  models="$("${PYTHON_CMD[@]}" -m trinaxai.model_profiles --env-file "$ROOT/.env")" || return 1
   MODELS=()
-  add_unique_model "$(env_value TRINAXAI_MODEL_CODE)"
-  add_unique_model "$(env_value TRINAXAI_MODEL_DEEP)"
-  add_unique_model "$(env_value TRINAXAI_MODEL_GENERAL)"
-  add_unique_model "$(env_value TRINAXAI_MODEL_FAST)"
-  add_unique_model "$(env_value TRINAXAI_EMBED)"
-  if [ "${#MODELS[@]}" -eq 0 ]; then
-    MODELS=(qwen3.5:2b qwen3.5:4b qwen3-embedding:0.6b qwen3-embedding:4b)
-  fi
+  while IFS= read -r model; do add_unique_model "$model"; done <<< "$models"
 }
 
 ensure_ollama_running() {
@@ -826,6 +821,8 @@ fi
 "${PYTHON_CMD[@]}" -m pip install -e .
 update_voice_dependencies
 print_ok "Python environment refreshed"
+
+"${PYTHON_CMD[@]}" -m trinaxai.model_profiles --env-file "$ROOT/.env" --migrate-defaults >/dev/null
 
 if [ -f "$ROOT/scripts/generate_continue_config.py" ]; then
   "${PYTHON_CMD[@]}" "$ROOT/scripts/generate_continue_config.py" --root "$ROOT" --install-user-config

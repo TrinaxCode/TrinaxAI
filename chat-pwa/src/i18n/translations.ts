@@ -705,6 +705,11 @@ export const translations = {
     modelPreset16gb: '16 GB',
     modelPreset32gb: '32 GB',
     modelPreset64gb: '64 GB',
+    modelPreset128gb: '128 GB (workstation)',
+    cloudModelNotice: 'Choose a cloud model for your next direct text chat only. Requires ollama signin.',
+    cloudModelLocal: 'Keep the next chat local',
+    modelIndexUnavailable: 'Document index unavailable. If you changed embeddings, run trinaxai index <folder> on the host to rebuild it.',
+    cloudModelBadge: 'cloud — data leaves this computer',
     modelPresetApplied: 'Preset aplicado',
     // ── Ollama Check ──
     ollamaInstallGuide: 'Guía de instalación',
@@ -1801,6 +1806,11 @@ export const translations = {
     modelPreset16gb: '16 GB',
     modelPreset32gb: '32 GB',
     modelPreset64gb: '64 GB',
+    modelPreset128gb: '128 GB (estación de trabajo)',
+    cloudModelNotice: 'Selecciona un modelo en la nube solo para el próximo chat de texto directo. Requiere ollama signin.',
+    cloudModelLocal: 'Mantener el próximo chat en local',
+    modelIndexUnavailable: 'El índice de documentos no está disponible. Si cambiaste los embeddings, ejecuta trinaxai index <carpeta> en el equipo anfitrión para reconstruirlo.',
+    cloudModelBadge: 'nube — los datos salen de este equipo',
     modelPresetApplied: 'Preset applied',
     // ── Ollama Check ──
     ollamaInstallGuide: 'Installation guide',

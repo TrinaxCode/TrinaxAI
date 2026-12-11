@@ -198,6 +198,9 @@ trinaxai update
 trinaxai uninstall
 ```
 
+Usa `trinaxai setup --profile 128gb` para elegir el perfil de estación de trabajo.
+`trinaxai models` distingue las recomendaciones locales de las opciones en la nube. Estas requieren `ollama signin` y envían el mensaje y el contexto fuera del equipo. Para reparar un índice de embeddings obsoleto, ejecuta `trinaxai index <carpeta>`.
+
 `trinaxai stop` detiene la PWA y el resto de la pila por completo (incluido el
 servidor de recuperación). Usa `--ai-only` si quieres dejar la PWA encendida, o
 `--recovery` si deseas mantener solo la página de recuperación por loopback en

@@ -53,6 +53,61 @@ SQLITE_VECTOR_STORE_SCHEMA = 1
 SQLITE_VECTOR_QUERY_BATCH_SIZE = 256
 
 
+def _stored_embedding(connection: sqlite3.Connection, profile: str) -> tuple[str, int]:
+    table = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'embedding_identity'"
+    ).fetchone()
+    if table:
+        row = connection.execute("SELECT model, dimensions FROM embedding_identity WHERE id = 1").fetchone()
+        if row is None:
+            raise RuntimeError("Missing embedding identity in the vector snapshot")
+        return str(row[0]), int(row[1])
+    model, dims = _legacy_embedding(profile)
+    actual = connection.execute("SELECT DISTINCT dimensions FROM embeddings LIMIT 2").fetchall()
+    if len(actual) == 1:
+        return model, int(actual[0][0])
+    return model, dims if not actual else 0
+
+
+def _legacy_embedding(profile: str) -> tuple[str, int]:
+    if profile in {"32gb", "64gb", "128gb"}:
+        return "qwen3-embedding:4b", 2560
+    return "qwen3-embedding:0.6b", 1024
+
+
+def embedding_identity(persist_dir: str | os.PathLike[str], profile: str) -> tuple[str, int] | None:
+    root = Path(persist_dir)
+    if not (root / "docstore.json").is_file():
+        return None
+    snapshot = root / SQLITE_VECTOR_STORE_NAME
+    if snapshot.is_file():
+        try:
+            with closing(sqlite3.connect(snapshot.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+                return _stored_embedding(connection, profile)
+        except (ValueError, sqlite3.DatabaseError) as exc:
+            raise RuntimeError("Unable to read the embedding identity from the vector snapshot") from exc
+    return _legacy_embedding(profile)
+
+
+def _stale_message(stored: tuple[str, int], expected: tuple[str, int]) -> str:
+    return (
+        f"The document index is stale: it uses {stored[0]} ({stored[1]}d), "
+        f"but the configured embedding is {expected[0]} ({expected[1]}d). "
+        "Run trinaxai index <folder> to rebuild the derived vectors."
+    )
+
+
+def embedding_stale_notice(persist_dir: str | os.PathLike[str], profile: str, expected: tuple[str, int]) -> str | None:
+    stored = embedding_identity(persist_dir, profile)
+    return _stale_message(stored, expected) if stored is not None and stored != expected else None
+
+
+def configured_embedding_notice() -> str | None:
+    from trinaxai import config
+
+    return embedding_stale_notice(config.PERSIST_DIR, config.TRINAXAI_PROFILE, (config.EMBED_MODEL, config.EMBED_DIMS))
+
+
 class SQLiteVectorStore(BasePydanticVectorStore):
     """Embedded vector store with atomic SQLite snapshots.
 
@@ -63,6 +118,7 @@ class SQLiteVectorStore(BasePydanticVectorStore):
 
     stores_text: bool = False
     db_path: str
+    embedding_spec: tuple[str, int] | None = None
     _entries: dict[str, tuple[list[float], str, dict[str, Any]]] | None = PrivateAttr(default=None)
 
     def __init__(
@@ -93,10 +149,20 @@ class SQLiteVectorStore(BasePydanticVectorStore):
     def for_persist_dir(cls, persist_dir: str | os.PathLike[str]) -> "SQLiteVectorStore":
         root = Path(persist_dir)
         path = root / SQLITE_VECTOR_STORE_NAME
-        if path.is_file():
-            return cls(str(path))
+        from trinaxai import config
 
-        store = cls(str(path), entries={})
+        managed = root.resolve() == Path(config.PERSIST_DIR).resolve()
+        has_vectors = path.is_file() or any(
+            (root / name).is_file() for name in ("default__vector_store.json", "vector_store.json")
+        )
+        stored = embedding_identity(root, config.TRINAXAI_PROFILE) if managed and has_vectors else None
+        expected = (config.EMBED_MODEL, config.EMBED_DIMS)
+        if stored is not None and stored != expected:
+            raise RuntimeError(_stale_message(stored, expected))
+        if path.is_file():
+            return cls(str(path), embedding_spec=stored)
+
+        store = cls(str(path), entries={}, embedding_spec=stored)
         for legacy_name in ("default__vector_store.json", "vector_store.json"):
             legacy_path = root / legacy_name
             if not legacy_path.is_file():
@@ -194,6 +260,12 @@ class SQLiteVectorStore(BasePydanticVectorStore):
                         )
                         """
                     )
+                    if self.embedding_spec is not None:
+                        connection.execute(
+                            "CREATE TABLE embedding_identity (id INTEGER PRIMARY KEY CHECK(id = 1), "
+                            "model TEXT NOT NULL, dimensions INTEGER NOT NULL)"
+                        )
+                        connection.execute("INSERT INTO embedding_identity VALUES (1, ?, ?)", self.embedding_spec)
                     connection.executemany(
                         "INSERT INTO embeddings(node_id, ref_doc_id, dimensions, embedding, metadata) VALUES (?, ?, ?, ?, ?)",
                         (
@@ -223,6 +295,11 @@ class SQLiteVectorStore(BasePydanticVectorStore):
             metadata = node_to_metadata_dict(node, remove_text=True, flat_metadata=False)
             metadata.pop("_node_content", None)
             embedding, dimensions = self._pack_embedding(node.get_embedding())
+            if self.embedding_spec is not None and dimensions != self.embedding_spec[1]:
+                raise ValueError(
+                    f"Embedding model {self.embedding_spec[0]} returned {dimensions} dimensions; "
+                    f"configured dimension is {self.embedding_spec[1]}."
+                )
             entries[node.node_id] = (
                 self._unpack_embedding(embedding, dimensions),
                 node.ref_doc_id or "None",
@@ -312,6 +389,12 @@ class SQLiteVectorStore(BasePydanticVectorStore):
             try:
                 if connection is None:
                     connection = stack.enter_context(closing(sqlite3.connect(self.db_path)))
+                if self.embedding_spec is not None:
+                    from trinaxai import config
+
+                    stored = _stored_embedding(connection, config.TRINAXAI_PROFILE)
+                    if stored != self.embedding_spec:
+                        raise RuntimeError(_stale_message(stored, self.embedding_spec))
                 if query.node_ids is not None:
                     connection.execute("CREATE TEMP TABLE IF NOT EXISTS query_node_ids (node_id TEXT PRIMARY KEY)")
                     connection.executemany(
@@ -422,7 +505,12 @@ def new_storage_context(persist_dir: str | os.PathLike[str]) -> Any:
     """Return an empty LlamaIndex context backed by a fresh vector snapshot."""
     from llama_index.core import StorageContext
 
-    return StorageContext.from_defaults(vector_store=SQLiteVectorStore.empty(persist_dir))
+    from trinaxai import config
+
+    vector_store = SQLiteVectorStore.empty(persist_dir)
+    if Path(persist_dir).resolve() == Path(config.PERSIST_DIR).resolve():
+        vector_store.embedding_spec = (config.EMBED_MODEL, config.EMBED_DIMS)
+    return StorageContext.from_defaults(vector_store=vector_store)
 
 
 def storage_context_for_persist_dir(persist_dir: str | os.PathLike[str]) -> Any:

@@ -385,7 +385,7 @@ $(tr_text usage):
   ./install.sh --no-lan-access Usar TrinaxAI solo en este equipo
   ./install.sh --dry-run      Simular todos los pasos sin modificar el sistema
   ./install.sh --lan-system    Compatibilidad obsoleta; se ignora y el host sigue siendo solo localhost
-  ./install.sh --profile 8gb|16gb|32gb|64gb
+  ./install.sh --profile 8gb|16gb|32gb|64gb|128gb
   ./install.sh --install-dir PATH  Elegir el directorio de aplicación
   ./install.sh --help          $(tr_text help)
 
@@ -423,7 +423,7 @@ $(tr_text usage):
   ./install.sh --no-lan-access Use TrinaxAI on this computer only
   ./install.sh --dry-run      Simulate every step without changing the system
   ./install.sh --lan-system    Deprecated compatibility flag; ignored, host administration stays localhost-only
-  ./install.sh --profile 8gb|16gb|32gb|64gb
+  ./install.sh --profile 8gb|16gb|32gb|64gb|128gb
   ./install.sh --install-dir PATH  Choose the application directory
   ./install.sh --help          $(tr_text help)
 
@@ -528,8 +528,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$PROFILE_OVERRIDE" in
-  ""|8gb|16gb|32gb|64gb) ;;
-  *) echo "Invalid --profile: $PROFILE_OVERRIDE (expected 8gb, 16gb, 32gb, or 64gb)" >&2; exit 2;;
+  ""|8gb|16gb|32gb|64gb|128gb) ;;
+  *) echo "Invalid --profile: $PROFILE_OVERRIDE (expected 8gb, 16gb, 32gb, 64gb, or 128gb)" >&2; exit 2;;
 esac
 
 if [ -z "$LANGUAGE_EXPLICIT" ] && [ "$INTERACTIVE" = "1" ] && [ -r /dev/tty ]; then
@@ -653,16 +653,16 @@ hardware_recommendations() {
   "$PYTHON_BIN" - "$1" <<'PY'
 import sys
 
-from trinaxai_core import detect_hardware, model_recommendations, select_profile
+from trinaxai_core import EMBEDDING_DEFAULTS, VALID_PROFILES, detect_hardware, model_recommendations, select_profile
 
 hardware = detect_hardware()
 detected = select_profile(hardware)
 requested = sys.argv[1].strip()
-profile = requested if requested in {"8gb", "16gb", "32gb", "64gb"} else detected
+profile = requested if requested in VALID_PROFILES else detected
 recommendations = model_recommendations(hardware, profile=profile)
-large = profile in {"32gb", "64gb"}
-embed = "qwen3-embedding:4b" if large else "qwen3-embedding:0.6b"
-embed_dims = "2560" if large else "1024"
+large = profile in {"32gb", "64gb", "128gb"}
+embed = recommendations["embed"]
+embed_preset, embed_dims = EMBEDDING_DEFAULTS[embed]
 embed_batch = "16" if profile == "64gb" else "8" if profile != "8gb" else "1"
 embed_keep_alive = "30m" if large else "0s" if profile == "8gb" else "15m"
 print("\t".join(
@@ -674,9 +674,9 @@ print("\t".join(
         recommendations["code"],
         recommendations["deep"],
         recommendations["fast"],
-        "quality" if large else "balanced",
+        embed_preset,
         embed,
-        embed_dims,
+        str(embed_dims),
         embed_batch,
         embed_keep_alive,
     ]
@@ -860,15 +860,10 @@ add_unique_model() {
 }
 
 configured_models() {
+  local models
+  models="$("$PYTHON_BIN" -m trinaxai.model_profiles --env-file "$SCRIPT_DIR/.env")" || return 1
   MODELS=()
-  add_unique_model "$(env_file_value TRINAXAI_MODEL_CODE)"
-  add_unique_model "$(env_file_value TRINAXAI_MODEL_DEEP)"
-  add_unique_model "$(env_file_value TRINAXAI_MODEL_GENERAL)"
-  add_unique_model "$(env_file_value TRINAXAI_MODEL_FAST)"
-  add_unique_model "$(env_file_value TRINAXAI_EMBED)"
-  if [ "${#MODELS[@]}" -eq 0 ]; then
-    MODELS=(qwen3.5:2b qwen3.5:4b qwen3-embedding:0.6b qwen3-embedding:4b)
-  fi
+  while IFS= read -r model; do add_unique_model "$model"; done <<< "$models"
 }
 
 ollama_model_installed() {
@@ -1367,7 +1362,7 @@ run_dry_run() {
   print_info "Would check/install Python 3.10+, Node.js 22+, npm, curl, unzip, and OpenSSL"
   print_ok "Python, Node.js, and system dependency checks simulated"
   print_header "1.5/6 TrinaxAI Profile"
-  print_info "Would detect RAM, select a hardware profile, and write .env"
+  print_info "Would select profile: ${PROFILE_OVERRIDE:-auto-detected}; would write .env"
   print_ok "Profile and configuration generation simulated"
   print_header "2/6 Ollama (Local AI Engine)"
   print_info "Would check Ollama, start it if needed, and verify http://localhost:11434/api/tags"
@@ -1647,7 +1642,7 @@ echo -e "  ${CYAN}$(tr_text 'Recommended profile'):${NC} ${GREEN}${AUTO_PROFILE}
 echo ""
 if [ -n "$PROFILE_OVERRIDE" ]; then
   case "$PROFILE_OVERRIDE" in
-    8gb|16gb|32gb|64gb) PROFILE="$PROFILE_OVERRIDE";;
+    8gb|16gb|32gb|64gb|128gb) PROFILE="$PROFILE_OVERRIDE";;
     *) print_warn "Unknown TRINAXAI_PROFILE=$PROFILE_OVERRIDE; using $AUTO_PROFILE"; PROFILE="$AUTO_PROFILE";;
   esac
 elif [ "$INTERACTIVE" = "1" ]; then
@@ -1657,12 +1652,14 @@ elif [ "$INTERACTIVE" = "1" ]; then
     echo "$(tr_text '  2) 16gb    About 16GB RAM')"
     echo "$(tr_text '  3) 32gb    About 32GB RAM or capable GPU')"
     echo "$(tr_text '  4) 64gb    64GB+ RAM or powerful GPU')"
+    echo "  5) 128gb   Workstation"
     reply=$(ask "Choose profile [default: $AUTO_PROFILE]")
     case "$reply" in
       1|8gb) PROFILE="8gb";;
       2|16gb) PROFILE="16gb";;
       3|32gb) PROFILE="32gb";;
       4|64gb) PROFILE="64gb";;
+      5|128gb) PROFILE="128gb";;
       "") PROFILE="$AUTO_PROFILE";;
       *) PROFILE="$AUTO_PROFILE";;
     esac
@@ -1714,6 +1711,15 @@ if [ -L .env ]; then
 fi
 if [ -f .env ]; then
   print_ok ".env already exists; preserving the existing configuration"
+  if [ -n "$PROFILE_OVERRIDE" ]; then
+    for entry in "TRINAXAI_PROFILE=$PROFILE" "TRINAXAI_MODEL_GENERAL=$MODEL_GENERAL" \
+      "TRINAXAI_MODEL_CODE=$MODEL_CODE" "TRINAXAI_MODEL_DEEP=$MODEL_DEEP" "TRINAXAI_MODEL_FAST=$MODEL_FAST" \
+      "TRINAXAI_EMBED_PRESET=$EMBED_PRESET" "TRINAXAI_EMBED=$EMBED_MODEL" "TRINAXAI_EMBED_DIMS=$EMBED_DIMS" \
+      "TRINAXAI_EMBED_BATCH=$EMBED_BATCH" "TRINAXAI_EMBED_KEEP_ALIVE=$EMBED_KEEP_ALIVE" \
+      "VITE_TRINAXAI_VISION_MODEL=$VISION_MODEL"; do
+      set_env_file_value "${entry%%=*}" "${entry#*=}" || exit 1
+    done
+  fi
   merge_cors_origins
   if [ -n "$LAN_ACCESS" ]; then
     if [ "$LAN_ACCESS" = "1" ]; then set_env_file_value TRINAXAI_PWA_HOST 0.0.0.0; else set_env_file_value TRINAXAI_PWA_HOST 127.0.0.1; fi \

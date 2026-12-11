@@ -38,7 +38,7 @@ def test_generate_continue_config_keeps_64gb_autocomplete_and_embedding_aligned(
     generate(root, output, "64gb")
 
     text = output.read_text(encoding="utf-8")
-    assert "# Active autocomplete: qwen3.5:4b (Fast)" in text
-    assert "# Active embeddings: qwen3-embedding:4b" in text
-    assert "tabAutocompleteModel: Qwen3.5 4B (Fast)" in text
-    assert "model: qwen3-embedding:4b" in text
+    assert "# Active autocomplete: gemma4:e4b (Fast)" in text
+    assert "# Active embeddings: qwen3-embedding:8b" in text
+    assert "tabAutocompleteModel: Local Fast" in text
+    assert "model: qwen3-embedding:8b" in text

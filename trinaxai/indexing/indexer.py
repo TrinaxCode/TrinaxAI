@@ -110,6 +110,7 @@ from trinaxai.indexing.documents import (
     source_key as _documents_source_key,
 )
 from trinaxai.indexing.storage import (
+    embedding_stale_notice,
     new_storage_context,
     publish_index_generation,
     recover_interrupted_transaction,
@@ -939,6 +940,30 @@ def print_summary(final_count: int, context: SourceContext | None = None) -> Non
     print("═" * 45)
 
 
+def _reembed_index(manifest: dict) -> None:
+    """Rebuild all collections from existing chunks without touching source files."""
+    from llama_index.core import StorageContext, load_index_from_storage
+
+    staging = new_storage_context(config.PERSIST_DIR)
+    # Load only the old document/index stores, not the incompatible vectors.
+    existing = load_index_from_storage(
+        StorageContext.from_defaults(persist_dir=config.PERSIST_DIR, vector_store=staging.vector_store)
+    )
+    nodes = [node.model_copy(update={"embedding": None}) for node in existing.docstore.docs.values()]
+    if not nodes:
+        from llama_index.core import VectorStoreIndex
+
+        rebuilt = VectorStoreIndex([], storage_context=staging)
+    else:
+        rebuilt = insert_node_batches(None, nodes, initialize=True, storage_context=staging)
+    publish_index_generation(
+        rebuilt,
+        _manifest_for_storage(manifest),
+        persist_dir=config.PERSIST_DIR,
+        manifest_path=config.MANIFEST_PATH,
+    )
+
+
 def run_index(root: str | None = None) -> int:
     root = root or config.PROJECTS_DIRS[0]
     source_context = SourceContext.create(root)
@@ -966,6 +991,13 @@ def run_index(root: str | None = None) -> int:
             print(_t("idx_candidates", count=len(paths)))
 
             index_exists = os.path.exists(os.path.join(config.PERSIST_DIR, "docstore.json"))
+            if index_exists and (
+                notice := embedding_stale_notice(
+                    config.PERSIST_DIR, config.TRINAXAI_PROFILE, (config.EMBED_MODEL, config.EMBED_DIMS)
+                )
+            ):
+                print(notice, flush=True)
+                _reembed_index(old_state)
             if index_exists and old_state:
                 return run_incremental(old_state, new_state, rel_to_path, source_context)
             if index_exists:

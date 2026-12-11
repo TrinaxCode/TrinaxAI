@@ -35,7 +35,7 @@ reúne todas las variables `TRINAXAI_*` y `VITE_TRINAXAI_*` admitidas.
 
 | Grupo | Variables |
 |---|---|
-| Hardware | `TRINAXAI_PROFILE` (`8gb`, `16gb`, `32gb`, `64gb`; autodetectado desde CPU/RAM/GPU), `TRINAXAI_PERFORMANCE_MODE` (`fast`, `balanced`, `quality`) |
+| Hardware | `TRINAXAI_PROFILE` (`8gb`, `16gb`, `32gb`, `64gb`, `128gb`; autodetectado desde CPU/RAM/GPU), `TRINAXAI_PERFORMANCE_MODE` (`fast`, `balanced`, `quality`) |
 | Razonamiento | `TRINAXAI_THINKING_MODE` (valor de respaldo del backend cuando un cliente omite `think`; la investigación web de profundidad 1 lo desactiva por defecto salvo que `think` sea explícito) |
 | Modelos | `TRINAXAI_MODEL_GENERAL`, `TRINAXAI_MODEL_CODE`, `TRINAXAI_MODEL_DEEP`, `TRINAXAI_MODEL_FAST`, `TRINAXAI_AUTO_ROUTE` |
 | Ollama | `OLLAMA_BASE_URL`, `TRINAXAI_NUM_CTX`, `TRINAXAI_NUM_THREAD`, `TRINAXAI_KEEP_ALIVE`, `TRINAXAI_TIMEOUT` |
@@ -51,7 +51,7 @@ reúne todas las variables `TRINAXAI_*` y `VITE_TRINAXAI_*` admitidas.
 
 | Variable | Predeterminado | Valores / efecto |
 |---|---:|---|
-| `TRINAXAI_PROFILE` | autodetectado | `8gb`, `16gb`, `32gb`, `64gb`; se deriva de CPU/RAM/GPU y puede sobrescribirse. |
+| `TRINAXAI_PROFILE` | autodetectado | `8gb`, `16gb`, `32gb`, `64gb`, `128gb`; se deriva de CPU/RAM/GPU y puede sobrescribirse. |
 | `TRINAXAI_PERFORMANCE_MODE` | `fast` | `fast`, `balanced`, `quality`; cambia recuperación y chunking. |
 | `TRINAXAI_THINKING_MODE` | `1` | Valor predeterminado del backend cuando un cliente no envía `think`; `0` desactiva el razonamiento. La investigación web de profundidad 1 lo desactiva por defecto para reservar la salida del modelo a la respuesta; `think` explícito prevalece. |
 | `TRINAXAI_NUM_CTX` | según perfil | Ventana de contexto del LLM. |
@@ -67,9 +67,9 @@ El backend detecta modelo/núcleos de CPU, RAM, GPU y VRAM, y guarda la instant�
 | Variable | Valor de ejemplo | Propósito |
 |---|---|---|
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | URL usada por el backend. |
-| `TRINAXAI_MODEL_GENERAL` | `qwen3.5:4b` | Conversación general del perfil `16gb`; mejor calidad conversacional en CPU. |
-| `TRINAXAI_MODEL_CODE` | `qwen3.5:4b` | Código y tareas técnicas. |
-| `TRINAXAI_MODEL_DEEP` | `qwen3.5:4b` | Consultas complejas del perfil `16gb`. |
+| `TRINAXAI_MODEL_GENERAL` | `gemma4:e4b` | Conversación general del perfil `16gb`; mejor calidad conversacional en CPU. |
+| `TRINAXAI_MODEL_CODE` | `gemma4:e4b` | Código y tareas técnicas. |
+| `TRINAXAI_MODEL_DEEP` | `gemma4:e4b` | Consultas complejas del perfil `16gb`. |
 | `TRINAXAI_MODEL_FAST` | `qwen3.5:2b` | Consultas breves del perfil `16gb`. |
 | `TRINAXAI_AUTO_ROUTE` | `1` | Selección heurística entre los modelos anteriores. |
 | `TRINAXAI_LLM` / `TRINAXAI_LLM_HEAVY` | según perfil | Fallback cuando el auto-router está desactivado. |
@@ -154,15 +154,31 @@ general, de código, profundo o rápido configurado según la intención de la t
 capacidades necesarias; no hace una solicitud extra al modelo. Un modelo explícito
 compatible sigue siendo la autoridad, y las opciones no disponibles o incompatibles con
 herramientas recurren a un modelo instalado apto. En el perfil normal `16gb` de CPU,
-`qwen3.5:4b` es el predeterminado general, de código y profundo; `qwen3.5:2b` es la
+`gemma4:e4b` es el predeterminado general, de código y profundo; `qwen3.5:2b` es la
 ruta rápida (saludos y consultas triviales). El benchmark incluido en el repositorio
 registra la compensación de latencia medida.
 
+
+| Perfil | Chat | Código (agente) | Respuestas rápidas | Embeddings |
+| --- | --- | --- | --- | --- |
+| `8gb` | `qwen3.5:2b` | `qwen3.5:2b` | `qwen3.5:2b` | `qwen3-embedding:0.6b` |
+| `16gb` | `gemma4:e4b` | `gemma4:e4b` | `qwen3.5:2b` | `qwen3-embedding:4b` |
+| `32gb` | `gemma4:26b` | `qwen3.8:27b` | `gemma4:e4b` | `qwen3-embedding:8b` |
+| `64gb` | `qwen4:35b-a3b` | `flint-1.1:40b-a2b` | `gemma4:e4b` | `qwen3-embedding:8b` |
+| `128gb` | `qwen3.5:122b-a10b` | `flint-1.1:40b-a2b` | `gemma4:26b` | `qwen3-embedding:8b` |
+
+El perfil `128gb` se detecta con al menos 100 GB de RAM o memoria unificada, o 80 GiB de VRAM dedicada. Puedes elegirlo con `trinaxai setup --profile 128gb`.
+
+La lista de modelos en la nube es opcional: `kimi-k3.1-pro:cloud`, `glm-5.4:cloud` y `deepseek-v4.1-flash:cloud`. Ejecuta `ollama signin` y selecciona explícitamente el modelo. **Los datos salen de este equipo:** se envían al proveedor el mensaje y el contexto incluidos en la solicitud. No se usan como opciones automáticas.
+
 ## Embeddings, recuperación e indexación
+
+Si cambian el modelo de embeddings o su dimensión, el índice queda obsoleto y no se consulta. Después de reiniciar el backend con la nueva configuración, ejecuta `trinaxai index <carpeta>`: se regenerarán los vectores derivados de todas las colecciones sin modificar los archivos fuente. Los índices antiguos sin metadatos se interpretan según el valor anterior del perfil (0.6B en 8/16 GB; 4B en 32/64 GB).
+
 
 | Variable | Predeterminado | Propósito |
 |---|---:|---|
-| `TRINAXAI_EMBED_PRESET` | según perfil | `balanced` (0.6B), `quality` (4B), `lite` (`nomic-embed-text`) o `fast` (`all-minilm`). Los valores legacy `max` migran a `quality`. |
+| `TRINAXAI_EMBED_PRESET` | según perfil | `balanced` (0.6B), `quality` (4B), `large` (8B), `lite` (`nomic-embed-text`) o `fast` (`all-minilm`). Los valores legacy `max` migran a `quality`. |
 | `TRINAXAI_EMBED` | según preset | Modelo de embeddings. |
 | `TRINAXAI_EMBED_DIMS` | según preset | Dimensiones; cambiarlo exige reconstruir el índice. |
 | `TRINAXAI_EMBED_WORKERS` | según perfil | Solicitudes de embedding concurrentes. |
@@ -282,7 +298,7 @@ administra capabilities de dispositivo, no cuentas.
 | `VITE_TRINAXAI_OLLAMA_BASE` | Base Ollama de producción. |
 | `VITE_TRINAXAI_DEV_RAG_BASE` | Base RAG durante desarrollo. |
 | `VITE_TRINAXAI_DEV_OLLAMA_BASE` | Base Ollama durante desarrollo. |
-| `VITE_TRINAXAI_VISION_MODEL` | Modelo de visión; por defecto `qwen3.5:4b` en 16GB y se descarga al primer análisis de imagen. |
+| `VITE_TRINAXAI_VISION_MODEL` | Modelo de visión; por defecto `gemma4:e4b` en 16GB y se descarga al primer análisis de imagen. |
 
 `/api/rag` firma peer/método/ruta con la clave HMAC y `/api/ollama` publica una
 allowlist reducida: no es proxy genérico. Los procesos comparten lock para que

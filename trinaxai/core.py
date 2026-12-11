@@ -17,14 +17,27 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-VALID_PROFILES = frozenset(
-    {
-        "8gb",
-        "16gb",
-        "32gb",
-        "64gb",
-    }
-)
+# Local defaults are (general, code, fast, embedding).
+PROFILE_MODELS = {
+    "8gb": ("qwen3.5:2b", "qwen3.5:2b", "qwen3.5:2b", "qwen3-embedding:0.6b"),
+    "16gb": ("gemma4:e4b", "gemma4:e4b", "qwen3.5:2b", "qwen3-embedding:4b"),
+    "32gb": ("gemma4:26b", "qwen3.8:27b", "gemma4:e4b", "qwen3-embedding:8b"),
+    "64gb": ("qwen4:35b-a3b", "flint-1.1:40b-a2b", "gemma4:e4b", "qwen3-embedding:8b"),
+    "128gb": ("qwen3.5:122b-a10b", "flint-1.1:40b-a2b", "gemma4:26b", "qwen3-embedding:8b"),
+}
+VALID_PROFILES = frozenset(PROFILE_MODELS)
+EMBEDDING_DEFAULTS = {
+    "qwen3-embedding:0.6b": ("balanced", 1024),
+    "qwen3-embedding:4b": ("quality", 2560),
+    "qwen3-embedding:8b": ("large", 4096),
+}
+CLOUD_MODELS = ("kimi-k3.1-pro:cloud", "glm-5.4:cloud", "deepseek-v4.1-flash:cloud")
+CLOUD_MODEL_NOTICE = "cloud — data leaves this computer; requires ollama signin"
+
+
+def profile_model_names(profile: str) -> list[str]:
+    return list(dict.fromkeys(PROFILE_MODELS[profile]))
+
 
 _GB = 1024**3
 _DECIMAL_GB = 10**9
@@ -391,6 +404,14 @@ def select_profile(hardware: dict[str, Any]) -> str:
     # Hardware vendors label RAM in decimal GB; using GiB would misclassify a
     # normal 16 GB machine as 8 GB because the OS reports roughly 14.9 GiB.
     ram_gb = float(hardware.get("ram", {}).get("total_bytes") or 0) / _DECIMAL_GB
+    vram_gb = _dedicated_vram_gb(hardware)
+    gpus = hardware.get("gpus") or [hardware.get("gpu") or {}]
+    unified_bytes = max(
+        (gpu.get("vram_bytes") or 0 for gpu in gpus if isinstance(gpu, dict) and gpu.get("unified_memory")),
+        default=0,
+    )
+    if max(ram_gb, unified_bytes / _DECIMAL_GB) >= 100 or vram_gb >= 80:
+        return "128gb"
     if ram_gb >= 64:
         profile = "64gb"
     elif ram_gb >= 32:
@@ -399,7 +420,6 @@ def select_profile(hardware: dict[str, Any]) -> str:
         profile = "16gb"
     else:
         profile = "8gb"
-    vram_gb = _dedicated_vram_gb(hardware)
     if vram_gb >= 24:
         return "64gb"
     if vram_gb >= 12 and profile in {"8gb", "16gb"}:
@@ -425,7 +445,7 @@ def _dedicated_vram_gb(hardware: dict[str, Any]) -> float:
         (
             float(gpu.get("vram_bytes") or 0) / _GB
             for gpu in gpus
-            if gpu.get("vendor") in {"nvidia", "amd"} and not gpu.get("unified_memory")
+            if isinstance(gpu, dict) and gpu.get("vendor") in {"nvidia", "amd"} and not gpu.get("unified_memory")
         ),
         default=0.0,
     )
@@ -436,20 +456,14 @@ def model_recommendations(hardware: dict[str, Any], *, profile: str | None = Non
     profile = normalize_profile(profile)
     profile = profile if profile in VALID_PROFILES else select_profile(hardware)
     gpu = hardware.get("gpu") or {}
-    tier = {
-        "8gb": "qwen3.5:2b",
-        "16gb": "qwen3.5:4b",
-        "32gb": "qwen3.5:9b",
-        "64gb": "qwen3.5:35b",
-    }[profile]
-    reason = "El perfil activo limita el modelo al presupuesto de CPU, RAM y memoria de GPU disponible."
-    fast = "qwen3.5:4b" if tier in {"qwen3.5:9b", "qwen3.5:35b"} else "qwen3.5:2b"
-    code = "qwen3-coder:30b" if tier == "qwen3.5:35b" else tier
+    tier, code, fast, embed = PROFILE_MODELS[profile]
+    reason = "The active profile fits the available CPU, RAM, and GPU memory budget."
     return {
         "general": tier,
         "code": code,
         "deep": tier,
         "fast": fast,
+        "embed": embed,
         "reason": reason,
         "profile": profile,
         "gpu_vendor": gpu.get("vendor", "none"),

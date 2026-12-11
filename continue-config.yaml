@@ -9,7 +9,7 @@
 # fleet installed only when your machine has enough RAM; the profile table is
 # included as a reference and does not make Ollama download every model.
 #
-# Supported TrinaxAI profiles: 8gb, 16gb, 32gb, 64gb.
+# Supported TrinaxAI profiles: 8gb, 16gb, 32gb, 64gb, 128gb.
 # The model matrix is sourced from TrinaxAI's hardware-aware recommendations.
 
 name: TrinaxAI Local
@@ -22,15 +22,10 @@ schema: v1
 # Change these names together when switching profile. The RAG model is always
 # the primary model and routes generation through TrinaxAI's selected profile.
 #
-# 8gb       : qwen3.5:2b, embedding 0.6b
-# 16gb      : qwen3.5:4b, embedding 0.6b
-# 32gb      : qwen3.5:9b, embedding 4b
-# 64gb      : qwen3.5:35b + qwen3-coder:30b, embedding 4b
-#
 # ACTIVE PROFILE: 16gb
-# Active chat/code: qwen3.5:4b / qwen3.5:4b
+# Active chat/code: gemma4:e4b / gemma4:e4b
 # Active autocomplete: qwen3.5:2b (Fast)
-# Active embeddings: qwen3-embedding:0.6b
+# Active embeddings: qwen3-embedding:4b
 
 models:
   - name: TrinaxAI RAG (Primary)
@@ -49,54 +44,43 @@ models:
       temperature: 0
       maxTokens: 4096
 
-  # ---------------------------------------------------------------------------
-  # Ollama fleet: keep one model per role/profile available in the picker.
-  # ---------------------------------------------------------------------------
-
-  # 8gb
-  - name: Qwen3.5 4B (16GB)
+  # BEGIN PROFILE MODELS
+  - name: Local Chat / Code
     provider: ollama
-    model: qwen3.5:4b
+    model: gemma4:e4b
     apiBase: http://localhost:11434
     contextLength: 16384
     roles: [chat, edit, apply]
-    defaultCompletionOptions: {temperature: 0.1, maxTokens: 4096, topP: 0.95}
-    requestOptions: {timeout: 180000}
-
-  # 32gb
-  - name: Qwen3.5 2B (Fast)
+    defaultCompletionOptions: {temperature: 0.1, maxTokens: 4096}
+    requestOptions: {timeout: 120000}
+  - name: Local Fast
     provider: ollama
     model: qwen3.5:2b
     apiBase: http://localhost:11434
     contextLength: 8192
     roles: [chat, autocomplete]
-    defaultCompletionOptions:
-      temperature: 0
-      maxTokens: 256
-      stop: ["\n\n", "```"]
-    requestOptions: {timeout: 15000}
-
-  # Qwen3.5 is TrinaxAI's local vision model. Select the size matching the
-  # active profile; 2B/4B are safest when RAM is limited.
-  - name: Qwen3.5 4B (Vision - 16GB)
+    defaultCompletionOptions: {temperature: 0.1, maxTokens: 256}
+    requestOptions: {timeout: 120000}
+  - name: Local Vision
     provider: ollama
-    model: qwen3.5:4b
+    model: gemma4:e4b
     apiBase: http://localhost:11434
     contextLength: 16384
     roles: [chat]
     defaultCompletionOptions: {temperature: 0.1, maxTokens: 4096}
-    requestOptions: {timeout: 240000}
+    requestOptions: {timeout: 120000}
+  # END PROFILE MODELS
 # Keep TrinaxAI RAG as the default. Select an Ollama model in Continue's model
 # picker for direct chat/edit/apply without retrieval.
 defaultModel: TrinaxAI RAG (Primary)
-tabAutocompleteModel: Qwen3.5 2B (Fast)
+tabAutocompleteModel: Local Fast
 
 # Continue's @codebase uses Ollama independently from TrinaxAI's server-side
 # index. Use the embedding matching the active profile, then re-index if it
 # changes. Never mix dimensions inside an existing Continue index.
 embeddingsProvider:
   provider: ollama
-  model: qwen3-embedding:0.6b
+  model: qwen3-embedding:4b
   apiBase: http://localhost:11434
   requestOptions: {timeout: 120000}
 
@@ -104,7 +88,7 @@ embeddingsProvider:
 # the server when its reranker is enabled, so this is not applied twice there.
 rerank:
   provider: llm
-  model: qwen3.5:4b
+  model: gemma4:e4b
 
 systemMessage: |
   You are TrinaxAI, a local-first coding assistant.

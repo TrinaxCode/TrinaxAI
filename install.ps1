@@ -15,7 +15,7 @@
   [string]$InstallDir = "",
   [string]$SourceUrl = "",
   [string]$SourceSha256 = "",
-  [ValidateSet("8gb", "16gb", "32gb", "64gb")]
+  [ValidateSet("8gb", "16gb", "32gb", "64gb", "128gb")]
   [string]$Profile = "",
   [ValidateSet("en", "es")]
   [string]$Language = ""
@@ -168,6 +168,7 @@ function Normalize-Profile($Value, $Fallback) {
     "max" { return "32gb" }
     "high" { return "32gb" }
     "64gb" { return "64gb" }
+    "128gb" { return "128gb" }
     "ultra" { return "64gb" }
     default { return $Fallback }
   }
@@ -234,13 +235,15 @@ function Get-HardwareRecommendations($PythonCommand, [string]$RequestedProfile) 
   $Code = @'
 import json
 import sys
-from trinaxai_core import detect_hardware, model_recommendations, select_profile
+from trinaxai_core import EMBEDDING_DEFAULTS, VALID_PROFILES, detect_hardware, model_recommendations, select_profile
 hardware = detect_hardware()
 detected = select_profile(hardware)
 requested = sys.argv[1].strip()
-profile = requested if requested in {"8gb", "16gb", "32gb", "64gb"} else detected
+profile = requested if requested in VALID_PROFILES else detected
 recommendations = model_recommendations(hardware, profile=profile)
-large = profile in {"32gb", "64gb"}
+large = profile in {"32gb", "64gb", "128gb"}
+embed = recommendations["embed"]
+embed_preset, embed_dims = EMBEDDING_DEFAULTS[embed]
 print(json.dumps({
     "detected_profile": detected,
     "profile": profile,
@@ -249,9 +252,9 @@ print(json.dumps({
     "code": recommendations["code"],
     "deep": recommendations["deep"],
     "fast": recommendations["fast"],
-    "embed_preset": "quality" if large else "balanced",
-    "embed": "qwen3-embedding:4b" if large else "qwen3-embedding:0.6b",
-    "embed_dims": 2560 if large else 1024,
+    "embed_preset": embed_preset,
+    "embed": embed,
+    "embed_dims": embed_dims,
     "embed_batch": 16 if profile == "64gb" else 8 if profile != "8gb" else 1,
     "embed_keep_alive": "30m" if large else "0s" if profile == "8gb" else "15m",
 }))
@@ -536,24 +539,9 @@ function Get-EnvFileValue([string]$Key) {
   }
   return ""
 }
-function Add-ConfiguredModel([System.Collections.Generic.List[string]]$List, [string]$Model) {
-  if (-not [string]::IsNullOrWhiteSpace($Model) -and -not $List.Contains($Model)) {
-    $List.Add($Model) | Out-Null
-  }
-}
 function Get-ConfiguredModels {
-  $List = New-Object System.Collections.Generic.List[string]
-  Add-ConfiguredModel $List (Get-EnvFileValue "TRINAXAI_MODEL_CODE")
-  Add-ConfiguredModel $List (Get-EnvFileValue "TRINAXAI_MODEL_DEEP")
-  Add-ConfiguredModel $List (Get-EnvFileValue "TRINAXAI_MODEL_GENERAL")
-  Add-ConfiguredModel $List (Get-EnvFileValue "TRINAXAI_MODEL_FAST")
-  Add-ConfiguredModel $List (Get-EnvFileValue "TRINAXAI_EMBED")
-  if ($List.Count -eq 0) {
-    foreach ($Model in @("qwen3.5:2b", "qwen3.5:4b", "qwen3-embedding:0.6b", "qwen3-embedding:4b")) {
-      Add-ConfiguredModel $List $Model
-    }
-  }
-  return $List
+  & (Join-Path $Repo ".venv/Scripts/python.exe") -m trinaxai.model_profiles --env-file (Join-Path $Repo ".env")
+  if ($LASTEXITCODE -ne 0) { throw "Could not resolve profile models." }
 }
 function Invoke-LocalWebRequest([string]$Uri, [string]$Method = "GET", [string]$Body = "", [int]$TimeoutSec = 5) {
   $Params = @{
@@ -750,6 +738,7 @@ if (-not $InstallDir) { $InstallDir = Join-Path $LocalAppData "TrinaxAI" }
 
 if ($DryRun) {
   Write-Host (T "DRY-RUN: nothing will be downloaded, installed, or changed." "SIMULACIÓN: no se descargará, instalará ni modificará nada.") -ForegroundColor Yellow
+  if ($Profile) { Write-Host "Profile: $Profile" }
   Write-Host (T "Would use installation directory:" "Se usaría el directorio de instalación:") $InstallDir
   Write-Host ""
   Write-Host (T "Open TrinaxAI at" "Enlaces de acceso") -ForegroundColor Cyan
@@ -952,6 +941,7 @@ if ((-not $NonInteractive) -and $Mode -match "^[Aa]") {
   Write-Host (T "  1) 16gb    Balanced default (about 16GB RAM)" "  1) 16gb    Equilibrado (aprox. 16 GB de RAM)")
   Write-Host (T "  2) 32gb    More RAM or a capable GPU" "  2) 32gb    Más RAM o una GPU capaz")
   Write-Host (T "  3) 64gb    64GB+ RAM or powerful GPU" "  3) 64gb    64 GB+ de RAM o GPU potente")
+  Write-Host (T "  5) 128gb   Workstation" "  5) 128gb   Estación de trabajo")
   Write-Host (T "  4) 8gb     Low memory (about 8GB RAM)" "  4) 8gb     Poca memoria (aprox. 8 GB de RAM)")
   $Choice = Read-Host (T "Choose profile [default: $Profile]" "Elige el perfil [por defecto: $Profile]")
   switch ($Choice) {
@@ -962,8 +952,11 @@ if ((-not $NonInteractive) -and $Mode -match "^[Aa]") {
     "high" { $Profile = "32gb" }
     "3" { $Profile = "64gb" }
     "64gb" { $Profile = "64gb" }
+    "5" { $Profile = "128gb" }
+    "128gb" { $Profile = "128gb" }
     "ultra" { $Profile = "64gb" }
     "4" { $Profile = "8gb" }
+    "8gb" { $Profile = "8gb" }
     "low" { $Profile = "8gb" }
   }
 } else {
@@ -1070,6 +1063,13 @@ if ($Profile -eq "64gb") {
   )
 }
 Merge-EnvFileDefaults -Path ".env" -Defaults $EnvLines
+if ($PSBoundParameters.ContainsKey("Profile")) {
+  foreach ($Line in $EnvLines) {
+    if ($Line -match '^(TRINAXAI_(?:PROFILE|MODEL_(?:GENERAL|CODE|DEEP|FAST)|EMBED(?:_PRESET|_DIMS|_BATCH|_KEEP_ALIVE)?)|VITE_TRINAXAI_VISION_MODEL)=(.*)$') {
+      Set-EnvFileValue ".env" $Matches[1] $Matches[2]
+    }
+  }
+}
 # 127.0.0.1 = this computer only; 0.0.0.0 = other devices on the local network can open the PWA.
 if ($LanAccess) { Set-EnvFileValue ".env" "TRINAXAI_PWA_HOST" "0.0.0.0" }
 elseif ($NoLanAccess) { Set-EnvFileValue ".env" "TRINAXAI_PWA_HOST" "127.0.0.1" }

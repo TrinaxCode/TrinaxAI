@@ -199,6 +199,9 @@ trinaxai update
 trinaxai uninstall
 ```
 
+Use `trinaxai setup --profile 128gb` to select the workstation profile.
+`trinaxai models` lists local recommendations and cloud options separately. Cloud choices require `ollama signin`; prompts and context leave this computer. To repair a stale embedding index, run `trinaxai index <folder>`.
+
 `trinaxai stop` stops the PWA and the rest of the stack completely (including
 the loopback recovery server). Pass `--ai-only` to keep the PWA running, or
 `--recovery` to leave only the local recovery page at `https://localhost:3334`

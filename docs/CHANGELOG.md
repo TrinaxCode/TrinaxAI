@@ -18,6 +18,9 @@ All notable changes to TrinaxAI are documented here. This project follows the
 
 ## [Unreleased]
 
+- Updated local models per hardware profile and added the `128gb` workstation tier. Opt-in cloud models are explicitly labeled as remote.
+- The index records its embedding model and dimension. If either changes, vector search is blocked until `trinaxai index <folder>` rebuilds the derived vectors.
+
 ## [1.5.2] — 2026-12-05
 
 ### Fixed

@@ -116,12 +116,13 @@ Turn on network access, generate a one-time code on the host, and pair another d
 
 Setup chooses a model profile from available memory and GPU resources:
 
-| Profile | Chat and code | Fast responses | Embeddings |
-| --- | --- | --- | --- |
-| `8gb` | `qwen3.5:2b` | `qwen3.5:2b` | `qwen3-embedding:0.6b` |
-| `16gb` | `qwen3.5:4b` | `qwen3.5:2b` | `qwen3-embedding:0.6b` |
-| `32gb` | `qwen3.5:9b` | `qwen3.5:4b` | `qwen3-embedding:4b` |
-| `64gb` | `qwen3.5:35b` / `qwen3-coder:30b` | `qwen3.5:4b` | `qwen3-embedding:4b` |
+| Profile | Chat | Code (agent) | Fast responses | Embeddings |
+| --- | --- | --- | --- | --- |
+| `8gb` | `qwen3.5:2b` | `qwen3.5:2b` | `qwen3.5:2b` | `qwen3-embedding:0.6b` |
+| `16gb` | `gemma4:e4b` | `gemma4:e4b` | `qwen3.5:2b` | `qwen3-embedding:4b` |
+| `32gb` | `gemma4:26b` | `qwen3.8:27b` | `gemma4:e4b` | `qwen3-embedding:8b` |
+| `64gb` | `qwen4:35b-a3b` | `flint-1.1:40b-a2b` | `gemma4:e4b` | `qwen3-embedding:8b` |
+| `128gb` | `qwen3.5:122b-a10b` | `flint-1.1:40b-a2b` | `gemma4:26b` | `qwen3-embedding:8b` |
 
 The `8gb` profile works with CPU-only hardware. See the
 [configuration reference](docs/CONFIGURATION.md) for model and resource settings.

@@ -116,12 +116,13 @@ Activa el acceso por red, genera un código de un solo uso en el host y empareja
 
 La configuración elige un perfil según la memoria y los recursos gráficos:
 
-| Perfil | Chat y código | Respuestas rápidas | Embeddings |
-| --- | --- | --- | --- |
-| `8gb` | `qwen3.5:2b` | `qwen3.5:2b` | `qwen3-embedding:0.6b` |
-| `16gb` | `qwen3.5:4b` | `qwen3.5:2b` | `qwen3-embedding:0.6b` |
-| `32gb` | `qwen3.5:9b` | `qwen3.5:4b` | `qwen3-embedding:4b` |
-| `64gb` | `qwen3.5:35b` / `qwen3-coder:30b` | `qwen3.5:4b` | `qwen3-embedding:4b` |
+| Perfil | Chat | Código (agente) | Respuestas rápidas | Embeddings |
+| --- | --- | --- | --- | --- |
+| `8gb` | `qwen3.5:2b` | `qwen3.5:2b` | `qwen3.5:2b` | `qwen3-embedding:0.6b` |
+| `16gb` | `gemma4:e4b` | `gemma4:e4b` | `qwen3.5:2b` | `qwen3-embedding:4b` |
+| `32gb` | `gemma4:26b` | `qwen3.8:27b` | `gemma4:e4b` | `qwen3-embedding:8b` |
+| `64gb` | `qwen4:35b-a3b` | `flint-1.1:40b-a2b` | `gemma4:e4b` | `qwen3-embedding:8b` |
+| `128gb` | `qwen3.5:122b-a10b` | `flint-1.1:40b-a2b` | `gemma4:26b` | `qwen3-embedding:8b` |
 
 El perfil `8gb` funciona solo con CPU. Consulta la
 [referencia de configuración](docs/CONFIGURATION.es.md) para modelos y recursos.

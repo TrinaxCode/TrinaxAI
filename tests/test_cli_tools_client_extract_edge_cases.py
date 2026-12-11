@@ -1038,7 +1038,7 @@ def test_small_cli_command_validation_and_success_edges(monkeypatch: pytest.Monk
     model_client = MagicMock()
     model_client.list_ollama_models.return_value = [{"name": "chat", "size": 4}, {}]
     models.run(SimpleNamespace(), model_client, _ui(), None)
-    monkeypatch.setattr(models, "ON_DEMAND", ["vision"])
+    model_client.list_ollama_models.return_value = [{"name": models.CLOUD_MODELS[0], "size": 0}]
     models.run(SimpleNamespace(), model_client, _ui(), None)
 
     pair_client = MagicMock(base_url="https://[::1]:3333")

@@ -12,11 +12,11 @@ import { expectNoA11yViolations } from '../test/a11y';
 vi.mock('../lib/api', () => ({
   apiErrorFromPayload: vi.fn(),
   DEFAULT_MODEL_SETTINGS: {
-    chat: 'qwen3.5:4b',
-    deep: 'qwen3.5:4b',
-    vision: 'qwen3.5:4b',
-    embed: 'qwen3-embedding:0.6b',
-    code: 'qwen3.5:4b',
+    chat: 'gemma4:e4b',
+    deep: 'gemma4:e4b',
+    vision: 'gemma4:e4b',
+    embed: 'qwen3-embedding:4b',
+    code: 'gemma4:e4b',
     fast: 'qwen3.5:2b',
   },
   MODEL_KEYS: ['chat', 'deep', 'vision', 'embed', 'code', 'fast'],

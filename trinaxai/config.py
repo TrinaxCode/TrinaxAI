@@ -16,6 +16,7 @@ import ssl
 from typing import TYPE_CHECKING, Any
 
 from trinaxai.core import (
+    EMBEDDING_DEFAULTS,
     VALID_PROFILES,
     _positive_float,
     _positive_int,
@@ -121,7 +122,7 @@ save_hardware_profile(HARDWARE_PROFILE_PATH, HARDWARE, TRINAXAI_PROFILE)
 PERSISTED_HARDWARE_PROFILE = load_hardware_profile(HARDWARE_PROFILE_PATH, fallback=TRINAXAI_PROFILE)
 
 MODEL_RECOMMENDATIONS = model_recommendations(HARDWARE, profile=TRINAXAI_PROFILE)
-_LARGE_PROFILE = TRINAXAI_PROFILE in {"32gb", "64gb"}
+_LARGE_PROFILE = TRINAXAI_PROFILE in {"32gb", "64gb", "128gb"}
 _MEMORY_CONSTRAINED_PROFILE = TRINAXAI_PROFILE == "8gb"
 _FAST_MODE = TRINAXAI_PERFORMANCE_MODE == "fast"
 _QUALITY_MODE = TRINAXAI_PERFORMANCE_MODE == "quality"
@@ -138,8 +139,13 @@ _DEFAULT_MODEL_CODE = MODEL_RECOMMENDATIONS["code"]
 _DEFAULT_MODEL_FAST = MODEL_RECOMMENDATIONS["fast"]
 
 
+def _local_model_env(name: str, default: str) -> str:
+    value = os.getenv(name, default)
+    return default if value.lower().endswith(":cloud") else value
+
+
 def _model_env(name: str, default: str) -> str:
-    return default if PROFILE_MIGRATED else os.getenv(name, default)
+    return default if PROFILE_MIGRATED else _local_model_env(name, default)
 
 
 MODEL_GENERAL = _model_env("TRINAXAI_MODEL_GENERAL", _DEFAULT_MODEL_GENERAL)  # non-code chat
@@ -148,33 +154,23 @@ MODEL_DEEP = _model_env("TRINAXAI_MODEL_DEEP", _PROFILE_MODEL)  # complex reason
 MODEL_FAST = _model_env("TRINAXAI_MODEL_FAST", _DEFAULT_MODEL_FAST)  # trivial / fast response
 
 # Default model (when auto-router is disabled).
-LLM_MODEL = os.getenv("TRINAXAI_LLM", MODEL_CODE)
-LLM_MODEL_HEAVY = os.getenv("TRINAXAI_LLM_HEAVY", MODEL_DEEP)
+LLM_MODEL = _local_model_env("TRINAXAI_LLM", MODEL_CODE)
+LLM_MODEL_HEAVY = _local_model_env("TRINAXAI_LLM_HEAVY", MODEL_DEEP)
 AUTO_ROUTE = os.getenv("TRINAXAI_AUTO_ROUTE", "1") == "1"
 
 # Fleet list for the PWA selector (order = preference, no duplicates).
 MODEL_FLEET = list(dict.fromkeys([MODEL_CODE, MODEL_DEEP, MODEL_GENERAL, MODEL_FAST]))
 
-# Embeddings. Qwen3 Embedding is multilingual, instruction-aware, and supports
-# 32K context while keeping the same 1024 dimensions at 0.6B.
-# Embedding preset: balanced | quality | lite | fast.
-# - balanced: Qwen3 Embedding 0.6B (multilingual, instruction-aware)
-# - quality:  Qwen3 Embedding 4B (higher retrieval quality for 32 GB systems)
-# - lite:     nomic-embed-text (smaller, faster, English-leaning)
-# - fast:     all-minilm (very small, English-only, fastest)
+# Model-specific embedding presets; quality retains its existing meaning.
 EMBED_PRESETS = {
-    "balanced": {
-        "model": "qwen3-embedding:0.6b",
-        "dims": 1024,
-        "ctx": 8192,
-        "label": "Balanced (Qwen3 Embedding 0.6B, multilingual)",
-    },
-    "quality": {
-        "model": "qwen3-embedding:4b",
-        "dims": 2560,
-        "ctx": 32768,
-        "label": "Quality (Qwen3 Embedding 4B, multilingual)",
-    },
+    preset: {
+        "model": model,
+        "dims": dims,
+        "ctx": 8192 if preset == "balanced" else 32768,
+        "label": f"Qwen3 Embedding ({model.split(':')[1]}, multilingual)",
+    }
+    for model, (preset, dims) in EMBEDDING_DEFAULTS.items()
+} | {
     "lite": {
         "model": "nomic-embed-text",
         "dims": 768,
@@ -188,15 +184,14 @@ EMBED_PRESETS = {
         "label": "Fast (all-minilm, smallest)",
     },
 }
-# Keep laptops on 0.6B; larger profiles use the strongest embedding that fits
-# without requiring manual post-install configuration.
-_EMBED_PRESET_DEFAULT = "quality" if _LARGE_PROFILE else "balanced"
+_EMBED_PRESET_DEFAULT = EMBEDDING_DEFAULTS[MODEL_RECOMMENDATIONS["embed"]][0]
 _EMBED_PRESET = os.getenv("TRINAXAI_EMBED_PRESET", _EMBED_PRESET_DEFAULT).strip().lower()
 if _EMBED_PRESET == "max":
     _EMBED_PRESET = "quality"
 EMBED_PRESET = _EMBED_PRESET if _EMBED_PRESET in EMBED_PRESETS else "balanced"
-EMBED_MODEL = os.getenv("TRINAXAI_EMBED", EMBED_PRESETS[EMBED_PRESET]["model"])
-EMBED_DIMS = _env_int("TRINAXAI_EMBED_DIMS", int(EMBED_PRESETS[EMBED_PRESET]["dims"]), minimum=1, maximum=32768)
+EMBED_MODEL = _local_model_env("TRINAXAI_EMBED", EMBED_PRESETS[EMBED_PRESET]["model"])
+_DEFAULT_EMBED_DIMS = EMBEDDING_DEFAULTS.get(EMBED_MODEL, ("", EMBED_PRESETS[EMBED_PRESET]["dims"]))[1]
+EMBED_DIMS = _env_int("TRINAXAI_EMBED_DIMS", _DEFAULT_EMBED_DIMS, minimum=1, maximum=32768)
 
 # Ollama uses 0 layers on CPU and a large value for all layers that fit on a
 # detected GPU. Users can override this when a particular model needs tuning.

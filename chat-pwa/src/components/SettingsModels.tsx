@@ -8,6 +8,7 @@ import {
   type ModelPreset,
   type ModelSettingKey,
 } from '../lib/api';
+import { checkStatus, CLOUD_MODELS, MODEL_PRESETS, selectCloudChatModel } from '../lib/api_models';
 import { APP_CONFIG } from '../lib/config';
 import { systemFetch } from '../lib/authHeaders';
 import type { TranslationKey } from '../i18n/translations';
@@ -47,11 +48,18 @@ export default function SettingsModels({
 }: Props) {
   const { t } = useI18n();
   const toast = useToast();
+  const [indexUnavailable, setIndexUnavailable] = useState(false);
   const [pulling, setPulling] = useState(false);
   const [pullProgress, setPullProgress] = useState<{ model: string; percent: number } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => {
+    let active = true;
+    void checkStatus().then(({ rag, indexed }) => {
+      if (active) setIndexUnavailable(rag && !indexed);
+    }).catch(() => undefined);
+    return () => { active = false; abortRef.current?.abort(); };
+  }, []);
 
   const getKeepAlive = () => localStorage.getItem('tc-keep-alive') || OLLAMA_KEEP_ALIVE_DEFAULT;
   const presetLabels: Record<ModelPreset, TranslationKey> = {
@@ -59,11 +67,12 @@ export default function SettingsModels({
     '16gb': 'modelPreset16gb',
     '32gb': 'modelPreset32gb',
     '64gb': 'modelPreset64gb',
+    '128gb': 'modelPreset128gb',
   };
 
   const pullModels = async () => {
     if (pulling) return;
-    const models = Array.from(new Set(MODEL_SETTING_KEYS.map((key) => getModel(key)).filter(Boolean)));
+    const models = Array.from(new Set(MODEL_SETTING_KEYS.map((key) => getModel(key)).filter((model) => model && !/:cloud$/i.test(model))));
     if (!models.length) {
       toast.toast(t('modelPullFailed').replace('{model}', t('noConfiguredModel')), 'error');
       return;
@@ -91,7 +100,7 @@ export default function SettingsModels({
   };
 
   const unloadModels = async () => {
-    const models = Array.from(new Set(MODEL_SETTING_KEYS.map((key) => getModel(key)).filter(Boolean)));
+    const models = Array.from(new Set(MODEL_SETTING_KEYS.map((key) => getModel(key)).filter((model) => model && !/:cloud$/i.test(model))));
     let unloaded = 0;
     for (const model of models) {
       try {
@@ -129,12 +138,13 @@ export default function SettingsModels({
       </h3>
       <div className="space-y-2 min-w-0 max-w-full">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {(['8gb', '16gb', '32gb', '64gb'] as const).map((preset) => (
+            {(Object.keys(MODEL_PRESETS) as ModelPreset[]).map((preset) => (
               <button key={preset} type="button" onClick={() => setModelPreset(preset)} className={`min-h-11 min-w-0 rounded-lg px-2 py-2 text-sm font-medium break-words ${btnBase}`}>
                 {t(presetLabels[preset])}
               </button>
             ))}
           </div>
+          {indexUnavailable && <p role="status" className={`text-sm ${textHeading}`}>{t('modelIndexUnavailable')}</p>}
           {detectedProfile && <p className={`text-sm ${textHeading}`}>{t('hardwareProfile')}: {detectedProfile}</p>}
           {MODEL_SETTING_KEYS.map((key) => {
             const labelKey: Record<ModelSettingKey, TranslationKey> = {
@@ -159,6 +169,7 @@ export default function SettingsModels({
                   >
                     <option value="qwen3-embedding:0.6b">qwen3-embedding:0.6b | 1024d</option>
                     <option value="qwen3-embedding:4b">qwen3-embedding:4b | 2560d</option>
+                    <option value="qwen3-embedding:8b">qwen3-embedding:8b | 4096d</option>
                     <option value="bge-m3">bge-m3 | 1024d | {t('modelEmbeddingBge')}</option>
                     <option value="nomic-embed-text">nomic-embed-text | 768d | {t('modelEmbeddingNomic')}</option>
                     <option value="all-minilm">all-minilm | 384d | {t('modelEmbeddingMini')}</option>
@@ -185,6 +196,16 @@ export default function SettingsModels({
               </div>
             );
           })}
+          <label className={`block rounded-lg p-3 text-sm ${bgCard} ${textLabel}`}>
+            {t('cloudModelNotice')}
+            <select className="mt-2 block w-full" defaultValue=""
+              onChange={(event) => selectCloudChatModel(event.target.value)}>
+              <option value="">{t('cloudModelLocal')}</option>
+              {CLOUD_MODELS.map((model) => (
+                <option key={model} value={model}>{model} · {t('cloudModelBadge')}</option>
+              ))}
+            </select>
+          </label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <button type="button" onClick={() => void pullModels()} disabled={pulling} className="min-h-11 min-w-0 flex-1 rounded-lg bg-[#006bbd] px-3 py-2 text-sm font-medium text-white transition-[background-color,transform] hover:bg-[#0059a0] active:scale-95 disabled:cursor-wait disabled:opacity-60">
               {pulling && pullProgress ? `${pullProgress.model} ${pullProgress.percent}%` : pulling ? t('modelPulling').replace('{model}', '') : t('modelSaveAndPull')}

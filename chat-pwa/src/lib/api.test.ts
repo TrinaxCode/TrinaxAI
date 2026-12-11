@@ -10,6 +10,7 @@ import {
   buildWebSearchQuery,
   compactChatContext,
   clearOllamaModelAvailabilityCache,
+  CLOUD_MODELS,
   creatorSystemPrompt,
   detectTurnLanguage,
   deleteSource,
@@ -32,6 +33,7 @@ import {
   resolveAgentModel,
   resolveVisionModel,
   resolveTextModel,
+  selectCloudChatModel,
   runResearch,
   mergeContinuation,
   MAX_VISION_IMAGE_BYTES,
@@ -401,6 +403,20 @@ describe('api helpers', () => {
     expect(isWebSearchRequest('Explícame cómo funciona Internet')).toBe(false);
   });
 
+  it('uses a cloud model only once after an explicit choice', async () => {
+    clearOllamaModelAvailabilityCache();
+    const [cloud] = CLOUD_MODELS;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      models: [{ name: cloud, capabilities: ['completion', 'tools'] }, { name: 'gemma4:e4b' }],
+    }), { status: 200 })));
+    try {
+      await expect(resolveTextModel(cloud)).resolves.toBe('gemma4:e4b');
+      selectCloudChatModel(cloud);
+      await expect(resolveTextModel('gemma4:e4b')).resolves.toBe(cloud);
+      await expect(resolveTextModel('gemma4:e4b')).resolves.toBe('gemma4:e4b');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('keeps an installed routed model without pulling or replacing it', async () => {
     clearOllamaModelAvailabilityCache();
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
@@ -446,11 +462,11 @@ describe('api helpers', () => {
     clearOllamaModelAvailabilityCache();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ models: [
       { name: 'granite4:3b', capabilities: ['completion', 'tools'] },
-      { name: 'qwen3.5:4b', capabilities: ['completion', 'tools'] },
+      { name: 'gemma4:e4b', capabilities: ['completion', 'tools'] },
     ] }), { status: 200 })));
     try {
       await expect(resolveTextModel('granite4:3b')).resolves.toBe('granite4:3b');
-      await expect(resolveTextModel('qwen3.5:4b')).resolves.toBe('qwen3.5:4b');
+      await expect(resolveTextModel('gemma4:e4b')).resolves.toBe('gemma4:e4b');
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -510,19 +526,20 @@ describe('api helpers', () => {
   });
 
   it('routes code prompts to the code model', () => {
-    expect(routeOllamaModel('fix this python traceback')).toBe('qwen3.5:4b');
+    expect(routeOllamaModel('fix this python traceback')).toBe('gemma4:e4b');
   });
 
   it('routes identity questions to chat, never the fast model', () => {
-    expect(routeOllamaModel('quién te creó')).toBe('qwen3.5:4b');
+    expect(routeOllamaModel('quién te creó')).toBe('gemma4:e4b');
   });
 
   it('keeps vision presets sized for each hardware profile', () => {
-    expect(Object.keys(MODEL_PRESETS)).toEqual(['8gb', '16gb', '32gb', '64gb']);
+    expect(Object.keys(MODEL_PRESETS)).toEqual(['8gb', '16gb', '32gb', '64gb', '128gb']);
     expect(MODEL_PRESETS['8gb']['tc-models-vision']).toBe('qwen3.5:2b');
-    expect(MODEL_PRESETS['16gb']['tc-models-vision']).toBe('qwen3.5:4b');
-    expect(MODEL_PRESETS['32gb']['tc-models-vision']).toBe('qwen3.5:9b');
-    expect(MODEL_PRESETS['64gb']['tc-models-vision']).toBe('qwen3.5:35b');
+    expect(MODEL_PRESETS['16gb']['tc-models-vision']).toBe('gemma4:e4b');
+    expect(MODEL_PRESETS['32gb']['tc-models-vision']).toBe('gemma4:26b');
+    expect(MODEL_PRESETS['64gb']['tc-models-vision']).toBe('qwen4:35b-a3b');
+    expect(MODEL_PRESETS['128gb']['tc-models-code']).toBe('flint-1.1:40b-a2b');
   });
 
   it('rejects oversized vision input before reading it into memory', async () => {
@@ -532,9 +549,9 @@ describe('api helpers', () => {
 
   it('scales embedding quality only on memory-rich profiles', () => {
     expect(MODEL_PRESETS['8gb']['tc-models-embed']).toBe('qwen3-embedding:0.6b');
-    expect(MODEL_PRESETS['16gb']['tc-models-embed']).toBe('qwen3-embedding:0.6b');
-    expect(MODEL_PRESETS['32gb']['tc-models-embed']).toBe('qwen3-embedding:4b');
-    expect(MODEL_PRESETS['64gb']['tc-models-embed']).toBe('qwen3-embedding:4b');
+    expect(MODEL_PRESETS['16gb']['tc-models-embed']).toBe('qwen3-embedding:4b');
+    expect(MODEL_PRESETS['32gb']['tc-models-embed']).toBe('qwen3-embedding:8b');
+    expect(MODEL_PRESETS['64gb']['tc-models-embed']).toBe('qwen3-embedding:8b');
   });
 
   it('migrates retired installed-model settings to the 16 GB profile', () => {
@@ -543,9 +560,9 @@ describe('api helpers', () => {
     localStorage.setItem('tc-models-vision', 'qwen2.5vl:3b');
     localStorage.setItem('tc-models-code', 'qwen2.5-coder:3b');
 
-    expect(modelSetting('tc-models-chat', 'fallback')).toBe('qwen3.5:4b');
-    expect(modelSetting('tc-models-vision', 'fallback')).toBe('qwen3.5:4b');
-    expect(modelSetting('tc-models-code', 'fallback')).toBe('qwen3.5:4b');
+    expect(modelSetting('tc-models-chat', 'fallback')).toBe('gemma4:e4b');
+    expect(modelSetting('tc-models-vision', 'fallback')).toBe('gemma4:e4b');
+    expect(modelSetting('tc-models-code', 'fallback')).toBe('gemma4:e4b');
   });
 
   it('falls back to an installed vision-capable model when the configured one is absent', async () => {
@@ -686,23 +703,23 @@ describe('api helpers', () => {
   it('keeps the warm coder for an ambiguous follow-up', () => {
     expect(routeOllamaModel('hazlo más corto', [
       { role: 'user', content: 'fix this python traceback' },
-      { role: 'assistant', content: '...', model: 'qwen3.5:4b' },
+      { role: 'assistant', content: '...', model: 'gemma4:e4b' },
       { role: 'user', content: 'hazlo más corto' },
-    ])).toBe('qwen3.5:4b');
+    ])).toBe('gemma4:e4b');
   });
 
   it('switches between everyday chat and code only on clear intent', () => {
     const codeChat = [
-      { role: 'assistant' as const, content: '...', model: 'qwen3.5:4b' },
+      { role: 'assistant' as const, content: '...', model: 'gemma4:e4b' },
     ];
-    expect(routeOllamaModel('cambiando de tema, dame una receta', codeChat)).toBe('qwen3.5:4b');
+    expect(routeOllamaModel('cambiando de tema, dame una receta', codeChat)).toBe('gemma4:e4b');
     expect(routeOllamaModel('crea una función en Python', [
       { role: 'assistant', content: '...', model: 'qwen3.5:9b' },
-    ])).toBe('qwen3.5:4b');
+    ])).toBe('gemma4:e4b');
   });
 
   it('does not send generic analysis to the large deep model', () => {
-    expect(routeOllamaModel('analiza la historia de México con una explicación clara')).toBe('qwen3.5:4b');
+    expect(routeOllamaModel('analiza la historia de México con una explicación clara')).toBe('gemma4:e4b');
   });
 
   it('routes math/analytical prompts to the general instruct model, not a coder', () => {
@@ -710,13 +727,13 @@ describe('api helpers', () => {
     // but must stay on the general instruct model (which answers math well) —
     // never a coder nor the un-installable 30B deep model.
     expect(routeOllamaModel('Resuelve la integral de x^2 y explica cada paso del algoritmo'))
-      .toBe('qwen3.5:4b');
+      .toBe('gemma4:e4b');
     expect(routeOllamaModel('Dado un grafo, calcula el número de aristas y demuéstralo con una `variable` n'))
-      .toBe('qwen3.5:4b');
+      .toBe('gemma4:e4b');
     // A long, multi-part analytical prompt still stays on the general model,
     // never the 30B coder (which is not installed on a 16GB CPU box).
     expect(routeOllamaModel(`Analiza a fondo este examen de matemáticas. ${'x'.repeat(1500)}`))
-      .toBe('qwen3.5:4b');
+      .toBe('gemma4:e4b');
   });
 
   it('routes a mixed maths exam with a Python fence to Qwen3.5, not the coder', () => {
@@ -730,7 +747,7 @@ def mystery(A):
     return mystery(A[:len(A)//2])
 \`\`\``;
     expect(isAnalyticalReasoning(exam)).toBe(true);
-    expect(routeOllamaModel(exam)).toBe('qwen3.5:4b');
+    expect(routeOllamaModel(exam)).toBe('gemma4:e4b');
   });
 
   it('splits a long numbered exam into stable three-question batches', () => {

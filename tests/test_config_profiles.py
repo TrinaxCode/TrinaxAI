@@ -64,9 +64,17 @@ def test_all_profile_model_roles_match_the_release_matrix(tmp_path: Path) -> Non
     (tmp_path / "dotenv.py").write_text("def load_dotenv(*args, **kwargs):\n    return False\n", encoding="utf-8")
     expected = {
         "8gb": ["qwen3.5:2b", "qwen3.5:2b", "qwen3.5:2b", "qwen3.5:2b", "qwen3-embedding:0.6b", 1024],
-        "16gb": ["qwen3.5:4b", "qwen3.5:4b", "qwen3.5:4b", "qwen3.5:2b", "qwen3-embedding:0.6b", 1024],
-        "32gb": ["qwen3.5:9b", "qwen3.5:9b", "qwen3.5:9b", "qwen3.5:4b", "qwen3-embedding:4b", 2560],
-        "64gb": ["qwen3.5:35b", "qwen3-coder:30b", "qwen3.5:35b", "qwen3.5:4b", "qwen3-embedding:4b", 2560],
+        "16gb": ["gemma4:e4b", "gemma4:e4b", "gemma4:e4b", "qwen3.5:2b", "qwen3-embedding:4b", 2560],
+        "32gb": ["gemma4:26b", "qwen3.8:27b", "gemma4:26b", "gemma4:e4b", "qwen3-embedding:8b", 4096],
+        "64gb": ["qwen4:35b-a3b", "flint-1.1:40b-a2b", "qwen4:35b-a3b", "gemma4:e4b", "qwen3-embedding:8b", 4096],
+        "128gb": [
+            "qwen3.5:122b-a10b",
+            "flint-1.1:40b-a2b",
+            "qwen3.5:122b-a10b",
+            "gemma4:26b",
+            "qwen3-embedding:8b",
+            4096,
+        ],
     }
     for profile, models in expected.items():
         env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(tmp_path), str(ROOT)]), "TRINAXAI_PROFILE": profile}
@@ -124,7 +132,7 @@ def test_legacy_environment_profile_is_migrated_to_a_canonical_profile(tmp_path:
         text=True,
         check=True,
     )
-    assert json.loads(result.stdout) == ["32gb", True, "qwen3.5:9b"]
+    assert json.loads(result.stdout) == ["32gb", True, "gemma4:26b"]
 
 
 def test_legacy_small_environment_profile_is_migrated_to_8gb(tmp_path: Path) -> None:
@@ -196,7 +204,7 @@ def test_detected_profile_drives_recommendations_and_explicit_override_caps_them
         check=True,
     )
 
-    assert json.loads(detected.stdout) == ["32gb", "32gb", "qwen3.5:9b"]
+    assert json.loads(detected.stdout) == ["32gb", "32gb", "gemma4:26b"]
     assert json.loads(overridden.stdout) == ["32gb", "8gb", "qwen3.5:2b"]
 
 

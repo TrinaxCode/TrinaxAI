@@ -84,6 +84,31 @@ wait_for_local_url() {
     return 1
 }
 
+PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROFILE_OVERRIDE=""
+DRY_RUN=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --profile) [ "$#" -ge 2 ] || fail "--profile requires a value"; PROFILE_OVERRIDE="$2"; shift ;;
+        --dry-run) DRY_RUN=1 ;;
+        --help) echo "Usage: setup_trinaxai.sh [--profile 8gb|16gb|32gb|64gb|128gb] [--dry-run]"; exit 0 ;;
+        *) fail "Unknown argument: $1" ;;
+    esac
+    shift
+done
+case "$PROFILE_OVERRIDE" in
+    ""|8gb|16gb|32gb|64gb|128gb) ;;
+    *) fail "Invalid profile: $PROFILE_OVERRIDE" ;;
+esac
+if [ "$DRY_RUN" = "1" ]; then
+    echo "Dry-run: profile=${PROFILE_OVERRIDE:-auto-detected}; models that would be prepared:"
+    cd "$PROJ"
+    args=()
+    if [ -n "$PROFILE_OVERRIDE" ]; then args=(--profile "$PROFILE_OVERRIDE"); fi
+    python3 -m trinaxai.model_profiles ${args[@]+"${args[@]}"}
+    exit 0
+fi
+
 # OS detection: this script is Linux-only (systemd, sudoers, etc.)
 if [ "$(uname -s)" != "Linux" ]; then
     echo "$(t 'ERROR: setup_trinaxai.sh is Linux-only (systemd).' 'ERROR: setup_trinaxai.sh solo funciona en Linux (systemd).')"
@@ -136,7 +161,7 @@ if [ -f "$PROJ/.env" ]; then
         fail "$(t "Could not read $PROJ/.env to determine the profile. Check its permissions and rerun setup." "No se pudo leer $PROJ/.env para determinar el perfil. Comprueba sus permisos y vuelve a ejecutar setup.")"
     fi
 fi
-PROFILE="${PROFILE:-16gb}"
+PROFILE="${PROFILE_OVERRIDE:-${PROFILE:-16gb}}"
 LEGACY_8GB_PROFILE="$(printf '\154\157\167')"
 if [ "$PROFILE" = "$LEGACY_8GB_PROFILE" ]; then PROFILE="8gb"; fi
 
@@ -304,16 +329,11 @@ if ! wait_for_local_url http://127.0.0.1:11434/api/tags; then
 fi
 # Asegurar la flota de modelos (auto-router + embeddings + visión).
 echo -e "      ${BLUE}[>]${NC} $(t 'Checking models (downloading missing ones)...' 'Verificando modelos (descargando los que falten)...')"
-if [ "$PROFILE" = "8gb" ]; then
-    MODELS=(qwen3-embedding:0.6b qwen3.5:2b)
-elif [ "$PROFILE" = "64gb" ]; then
-    MODELS=(qwen3-embedding:4b qwen3.5:4b qwen3.5:35b qwen3-coder:30b)
-elif [ "$PROFILE" = "32gb" ]; then
-    MODELS=(qwen3-embedding:4b qwen3.5:4b qwen3.5:9b)
-else
-    # 16gb (default)
-    MODELS=(qwen3-embedding:0.6b qwen3.5:2b qwen3.5:4b)
-fi
+model_names="$(cd "$PROJ" && "$PYTHON_BIN" -m trinaxai.model_profiles --profile "$PROFILE")"
+MODELS=()
+while IFS= read -r model; do
+    [ -z "$model" ] || MODELS+=("$model")
+done <<< "$model_names"
 ollama_models() {
     sudo -u "$USER_NAME" ollama list 2>&1
 }

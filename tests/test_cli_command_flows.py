@@ -198,12 +198,14 @@ def test_watch_actions_report_state(action, ui) -> None:
 def test_models_survives_ollama_outage_and_marks_missing_recommendations(monkeypatch, ui) -> None:
     client = MagicMock()
     client.list_ollama_models.side_effect = RuntimeError("offline")
-    monkeypatch.setattr(models._system, "env_value", lambda _name: None)
+    monkeypatch.setattr(models._system, "env_value", lambda name: "128gb" if name == "TRINAXAI_PROFILE" else None)
 
     assert models.run(SimpleNamespace(), client, ui, None) == 0
     assert ui.failure.called
     rows = ui.table.call_args.args[1]
-    assert {row[0] for row in rows} == set(models.RECOMMENDED)
+    assert {row[0] for row in rows if row[1] == "recommended"} == set(models.profile_model_names("128gb"))
+    assert {row[0] for row in rows if row[1] == "opt-in"} == set(models.CLOUD_MODELS)
+    assert all("data leaves this computer" in row[2] for row in rows if row[1] == "opt-in")
 
 
 def test_service_commands_confirm_and_forward_actions(monkeypatch, ui) -> None:

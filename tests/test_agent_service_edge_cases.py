@@ -410,7 +410,8 @@ def test_agent_remaining_workspace_model_queue_and_approval_edges(monkeypatch, t
         lambda _messages: (_ for _ in ()).throw(RuntimeError("router unavailable")),
     )
     monkeypatch.setattr(agent_service.config, "MODEL_GENERAL", "general", raising=False)
-    assert agent_service._resolve_model(None, [{"role": "user", "content": "hello"}]) == "general"
+    monkeypatch.setattr(agent_service.config, "MODEL_CODE", "code")
+    assert agent_service._resolve_model(None, [{"role": "user", "content": "hello"}]) == "code"
 
     class PutOnlyQueue:
         def __init__(self):

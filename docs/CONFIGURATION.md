@@ -35,7 +35,7 @@ canonical list of every supported `TRINAXAI_*` and `VITE_TRINAXAI_*` setting.
 
 | Group | Variables |
 |---|---|
-| Hardware | `TRINAXAI_PROFILE` (`8gb`, `16gb`, `32gb`, `64gb`; auto-detected from CPU/RAM/GPU), `TRINAXAI_PERFORMANCE_MODE` (`fast`, `balanced`, `quality`) |
+| Hardware | `TRINAXAI_PROFILE` (`8gb`, `16gb`, `32gb`, `64gb`, `128gb`; auto-detected from CPU/RAM/GPU), `TRINAXAI_PERFORMANCE_MODE` (`fast`, `balanced`, `quality`) |
 | Thinking | `TRINAXAI_THINKING_MODE` (backend fallback when a client omits `think`; depth-1 web research defaults to off unless `think` is explicit) |
 | Models | `TRINAXAI_MODEL_GENERAL`, `TRINAXAI_MODEL_CODE`, `TRINAXAI_MODEL_DEEP`, `TRINAXAI_MODEL_FAST`, `TRINAXAI_AUTO_ROUTE` |
 | Ollama | `OLLAMA_BASE_URL`, `TRINAXAI_NUM_CTX`, `TRINAXAI_NUM_THREAD`, `TRINAXAI_KEEP_ALIVE`, `TRINAXAI_TIMEOUT` |
@@ -51,7 +51,7 @@ canonical list of every supported `TRINAXAI_*` and `VITE_TRINAXAI_*` setting.
 
 | Variable | Default | Values / effect |
 |---|---:|---|
-| `TRINAXAI_PROFILE` | auto-detected | `8gb`, `16gb`, `32gb`, `64gb`; derived from CPU/RAM/GPU and can be overridden. |
+| `TRINAXAI_PROFILE` | auto-detected | `8gb`, `16gb`, `32gb`, `64gb`, `128gb`; derived from CPU/RAM/GPU and can be overridden. |
 | `TRINAXAI_PERFORMANCE_MODE` | `fast` | `fast`, `balanced`, `quality`; changes retrieval and chunking. |
 | `TRINAXAI_THINKING_MODE` | `1` | Backend default when a client omits `think`; `0` disables reasoning. Depth-1 web research disables it by default so the model output is reserved for the answer; an explicit `think` wins. |
 | `TRINAXAI_NUM_CTX` | profile-derived | LLM context window. |
@@ -67,9 +67,9 @@ The backend detects CPU model/cores, RAM, GPU, and VRAM, and stores the snapshot
 | Variable | Example value | Purpose |
 |---|---|---|
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | URL used by the backend. |
-| `TRINAXAI_MODEL_GENERAL` | `qwen3.5:4b` | General conversation for the `16gb` profile; best conversational quality on CPU. |
-| `TRINAXAI_MODEL_CODE` | `qwen3.5:4b` | Code and technical tasks. |
-| `TRINAXAI_MODEL_DEEP` | `qwen3.5:4b` | Complex queries for the `16gb` profile. |
+| `TRINAXAI_MODEL_GENERAL` | `gemma4:e4b` | General conversation for the `16gb` profile; best conversational quality on CPU. |
+| `TRINAXAI_MODEL_CODE` | `gemma4:e4b` | Code and technical tasks. |
+| `TRINAXAI_MODEL_DEEP` | `gemma4:e4b` | Complex queries for the `16gb` profile. |
 | `TRINAXAI_MODEL_FAST` | `qwen3.5:2b` | Short queries for the `16gb` profile. |
 | `TRINAXAI_AUTO_ROUTE` | `1` | Heuristic selection among the models above. |
 | `TRINAXAI_LLM` / `TRINAXAI_LLM_HEAVY` | profile-derived | Fallback when the auto-router is disabled. |
@@ -154,14 +154,30 @@ configured general, code, deep, or fast model from task intent and required
 capabilities; it does not make an extra model request. An explicit compatible
 model remains authoritative, while unavailable or tool-incompatible choices
 fall back to an installed capable model. For the normal `16gb` CPU profile,
-`qwen3.5:4b` is the general, code, and deep default; `qwen3.5:2b` is the fast
+`gemma4:e4b` is the general, code, and deep default; `qwen3.5:2b` is the fast
 route. The checked-in benchmark records the measured latency tradeoff.
+
+
+| Profile | Chat | Code (agent) | Fast responses | Embeddings |
+| --- | --- | --- | --- | --- |
+| `8gb` | `qwen3.5:2b` | `qwen3.5:2b` | `qwen3.5:2b` | `qwen3-embedding:0.6b` |
+| `16gb` | `gemma4:e4b` | `gemma4:e4b` | `qwen3.5:2b` | `qwen3-embedding:4b` |
+| `32gb` | `gemma4:26b` | `qwen3.8:27b` | `gemma4:e4b` | `qwen3-embedding:8b` |
+| `64gb` | `qwen4:35b-a3b` | `flint-1.1:40b-a2b` | `gemma4:e4b` | `qwen3-embedding:8b` |
+| `128gb` | `qwen3.5:122b-a10b` | `flint-1.1:40b-a2b` | `gemma4:26b` | `qwen3-embedding:8b` |
+
+The workstation profile is detected at 100 GB of RAM/unified memory or 80 GiB of dedicated VRAM. Override detection with `trinaxai setup --profile 128gb`.
+
+Cloud models are opt-in: `kimi-k3.1-pro:cloud`, `glm-5.4:cloud`, and `deepseek-v4.1-flash:cloud`. Run `ollama signin` and explicitly select a model. **Data leaves this computer:** the prompt and any context in the request are sent to the provider. These models are never automatically selected.
 
 ## Embeddings, retrieval, and indexing
 
+Changing the configured embedding model or dimension makes the index stale and blocks vector retrieval. After restarting the backend with the new configuration, run `trinaxai index <folder>` to rebuild derived vectors across collections without changing source files. Legacy indexes without identity metadata are interpreted using the previous profile default (0.6B on 8/16 GB; 4B on 32/64 GB).
+
+
 | Variable | Default | Purpose |
 |---|---:|---|
-| `TRINAXAI_EMBED_PRESET` | profile-derived | `balanced` (0.6B), `quality` (4B), `lite` (`nomic-embed-text`), or `fast` (`all-minilm`). Legacy `max` values migrate to `quality`. |
+| `TRINAXAI_EMBED_PRESET` | profile-derived | `balanced` (0.6B), `quality` (4B), `large` (8B), `lite` (`nomic-embed-text`), or `fast` (`all-minilm`). Legacy `max` values migrate to `quality`. |
 | `TRINAXAI_EMBED` | preset-derived | Embedding model. |
 | `TRINAXAI_EMBED_DIMS` | preset-derived | Dimensions; changing them requires rebuilding the index. |
 | `TRINAXAI_EMBED_WORKERS` | profile-derived | Concurrent embedding requests. Lower it when memory is tight. |
@@ -265,7 +281,7 @@ Run `trinaxai pair start` on the host to issue a single-use code. It grants `cha
 | `VITE_TRINAXAI_OLLAMA_BASE` | Production Ollama base. |
 | `VITE_TRINAXAI_DEV_RAG_BASE` | RAG base during development. |
 | `VITE_TRINAXAI_DEV_OLLAMA_BASE` | Ollama base during development. |
-| `VITE_TRINAXAI_VISION_MODEL` | Vision model; defaults to `qwen3.5:4b` on 16GB and is downloaded on the first image analysis. |
+| `VITE_TRINAXAI_VISION_MODEL` | Vision model; defaults to `gemma4:e4b` on 16GB and is downloaded on the first image analysis. |
 
 `/api/rag` signs peer/method/path with the HMAC key and `/api/ollama` publishes a reduced allowlist: it is not a generic proxy. The processes share a lock so chat, RAG, and the agent cannot bypass the queue. Restart after runtime changes and rebuild for `VITE_*` variables.
 

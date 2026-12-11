@@ -180,6 +180,14 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
             check["status"] = status
         checks.append(check)
 
+    from trinaxai.indexing.storage import configured_embedding_notice
+
+    try:
+        if notice := configured_embedding_notice():
+            add("Document index", False, notice, status="stale")
+    except (OSError, RuntimeError) as exc:
+        add("Document index", False, str(exc))
+
     add("Python package", True, "CLI import works", critical=True)
     root = _system.project_root()
     add("Install root", root is not None, str(root) if root else "set TRINAXAI_HOME or reinstall", critical=True)

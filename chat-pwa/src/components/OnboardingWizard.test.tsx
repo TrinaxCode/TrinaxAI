@@ -110,9 +110,9 @@ describe('OnboardingWizard', () => {
     await user.click(screen.getByRole('button', { name: 'Start chatting' }));
     await waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
 
-    expect(localStorage.getItem('tc-models-chat')).toBe('qwen3.5:9b');
-    expect(localStorage.getItem('tc-models-embed')).toBe('qwen3-embedding:4b');
-    expect(localStorage.getItem('tc-models-fast')).toBe('qwen3.5:4b');
+    expect(localStorage.getItem('tc-models-chat')).toBe('gemma4:26b');
+    expect(localStorage.getItem('tc-models-embed')).toBe('qwen3-embedding:8b');
+    expect(localStorage.getItem('tc-models-fast')).toBe('gemma4:e4b');
     expect(localStorage.getItem('tc-models-vision-quality')).toBeNull();
   });
 
@@ -129,8 +129,8 @@ describe('OnboardingWizard', () => {
 
     resolveStatus({ ollama: true, rag: true, indexed: false, ramPercent: 20, profile: '64gb' });
     await waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
-    expect(localStorage.getItem('tc-models-chat')).toBe('qwen3.5:35b');
-    expect(localStorage.getItem('tc-models-code')).toBe('qwen3-coder:30b');
+    expect(localStorage.getItem('tc-models-chat')).toBe('qwen4:35b-a3b');
+    expect(localStorage.getItem('tc-models-code')).toBe('flint-1.1:40b-a2b');
   });
 
   it.each(['rejected status', 'missing profile'])('does not write guessed defaults for %s', async (failure) => {

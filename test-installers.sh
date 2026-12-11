@@ -122,8 +122,9 @@ printf '%s\n' \
   'TRINAXAI_MODEL_GENERAL=custom-general' \
   'TRINAXAI_MODEL_FAST=custom-fast' \
   'TRINAXAI_EMBED=custom-embed' > "$TMP_DIR/.env"
-configured_models_output="$(cd "$TMP_DIR" && bash -c 'source "$1"; configured_models; printf "%s\\n" "${MODELS[@]}"' _ "$configured_models_test")"
-expected_models=$'custom-code\ncustom-deep\ncustom-general\ncustom-fast\ncustom-embed'
+configured_models_output="$(cd "$ROOT" && SCRIPT_DIR="$TMP_DIR" PYTHON_BIN="$(command -v python3)" \
+  bash -c 'source "$1"; configured_models; printf "%s\\n" "${MODELS[@]}"' _ "$configured_models_test")"
+expected_models=$'custom-general\ncustom-code\ncustom-fast\ncustom-embed\ncustom-deep'
 [ "$configured_models_output" = "$expected_models" ] || fail "POSIX installer ignored persisted model configuration"
 ok "POSIX installer reads persisted model configuration"
 grep -Fq 'Installation prepared; TrinaxAI is not running.' "$ROOT/install.ps1" || fail "PowerShell installer no-start status is misleading"

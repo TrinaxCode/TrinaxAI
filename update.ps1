@@ -292,24 +292,8 @@ function Read-EnvValue($Key) {
   }
   return ""
 }
-function Add-Model([System.Collections.Generic.List[string]]$List, $Model) {
-  if (-not [string]::IsNullOrWhiteSpace($Model) -and -not $List.Contains($Model)) {
-    $List.Add($Model) | Out-Null
-  }
-}
 function Get-ConfiguredModels {
-  $List = New-Object System.Collections.Generic.List[string]
-  Add-Model $List (Read-EnvValue "TRINAXAI_MODEL_CODE")
-  Add-Model $List (Read-EnvValue "TRINAXAI_MODEL_DEEP")
-  Add-Model $List (Read-EnvValue "TRINAXAI_MODEL_GENERAL")
-  Add-Model $List (Read-EnvValue "TRINAXAI_MODEL_FAST")
-  Add-Model $List (Read-EnvValue "TRINAXAI_EMBED")
-  if ($List.Count -eq 0) {
-    foreach ($Model in @("qwen3.5:2b", "qwen3.5:4b", "qwen3-embedding:0.6b", "qwen3-embedding:4b")) {
-      Add-Model $List $Model
-    }
-  }
-  return $List
+  Invoke-Python @("-m", "trinaxai.model_profiles", "--env-file", (Join-Path $Repo ".env"))
 }
 function Remove-ConfiguredModels {
   $Ollama = Get-OllamaCommand
@@ -558,6 +542,8 @@ if ($VoiceChoice -eq "0") {
   }
 }
 Write-Ok (T "Python dependencies updated" "Dependencias de Python actualizadas")
+Invoke-Python @("-m", "trinaxai.model_profiles", "--env-file", (Join-Path $Repo ".env"), "--migrate-defaults") | Out-Null
+
 if (Test-Path "scripts\generate_continue_config.py") {
   Invoke-Python @((Join-Path $Repo "scripts\generate_continue_config.py"), "--root", $Repo, "--install-user-config")
   Write-Ok (T "Continue configuration regenerated" "Configuración de Continue regenerada")
