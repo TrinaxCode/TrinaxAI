@@ -31,6 +31,7 @@ dependencies = [
   "httpx>=0.28.1",
   "prompt-toolkit>=3.0.48",
   "rich>=13.0",
+  "textual>=8.2",
 ]
 
 [project.urls]
