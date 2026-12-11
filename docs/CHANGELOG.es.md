@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/TrinaxCode/TrinaxAI"><img src="https://img.shields.io/github/stars/TrinaxCode/TrinaxAI?style=flat&amp;label=%E2%98%85&amp;color=006bbd" alt="GitHub stars"></a>
-  <a href="https://github.com/TrinaxCode/TrinaxAI/releases/tag/v1.5.2"><img src="https://img.shields.io/badge/version-1.5.2-006bbd" alt="Release estable: 1.5.2"></a>
+  <a href="https://github.com/TrinaxCode/TrinaxAI/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/version-2.0.0-006bbd" alt="Release estable: 2.0.0"></a>
   <a href="https://github.com/TrinaxCode/TrinaxAI/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/TrinaxCode/TrinaxAI/ci.yml?branch=main&amp;label=CI" alt="CI status"></a>
   <a href="https://github.com/TrinaxCode/TrinaxAI/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-006bbd" alt="License: AGPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-4493F8?style=flat-square" alt="Supported platforms: macOS, Windows, and Linux">
@@ -17,6 +17,8 @@ Todos los cambios importantes de TrinaxAI se documentan aquí. El proyecto sigue
 el formato de [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Sin publicar]
+
+## [2.0.0] — 2026-12-11
 
 - Se actualizan los modelos locales de cada perfil y se agrega `128gb` para estaciones de trabajo. Los modelos en la nube requieren una selección explícita y se identifican como remotos.
 - El índice registra el modelo y la dimensión de sus embeddings. Si cambian, se bloquea la búsqueda vectorial hasta que `trinaxai index <carpeta>` regenere los vectores derivados.

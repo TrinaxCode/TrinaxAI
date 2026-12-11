@@ -13,7 +13,7 @@
 # The model matrix is sourced from TrinaxAI's hardware-aware recommendations.
 
 name: TrinaxAI Local
-version: 1.5.2
+version: 2.0.0
 schema: v1
 
 # -----------------------------------------------------------------------------

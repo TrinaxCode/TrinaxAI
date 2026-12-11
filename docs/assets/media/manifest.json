@@ -9,7 +9,7 @@
         "webp": "en/agent-approval.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     },
     "es": {
       "duration": 16.583008,
@@ -20,7 +20,7 @@
         "webp": "es/agent-approval.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     }
   },
   "agent-web": {
@@ -33,7 +33,7 @@
         "webp": "en/agent-web.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     },
     "es": {
       "duration": 16.5,
@@ -44,7 +44,7 @@
         "webp": "es/agent-web.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     }
   },
   "chat-rag": {
@@ -57,7 +57,7 @@
         "webp": "en/chat-rag.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     },
     "es": {
       "duration": 8.916667,
@@ -68,7 +68,7 @@
         "webp": "es/chat-rag.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     }
   },
   "cli-agent": {
@@ -81,7 +81,7 @@
         "webp": "en/cli-agent.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     },
     "es": {
       "duration": 5.041667,
@@ -92,7 +92,7 @@
         "webp": "es/cli-agent.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     }
   },
   "cli-doctor": {
@@ -105,7 +105,7 @@
         "webp": "en/cli-doctor.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     },
     "es": {
       "duration": 5.041667,
@@ -116,7 +116,7 @@
         "webp": "es/cli-doctor.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     }
   },
   "cli-research": {
@@ -129,7 +129,7 @@
         "webp": "en/cli-research.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     },
     "es": {
       "duration": 5.041667,
@@ -140,7 +140,7 @@
         "webp": "es/cli-research.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     }
   },
   "index": {
@@ -153,7 +153,7 @@
         "webp": "en/index.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     },
     "es": {
       "duration": 8.083008,
@@ -164,7 +164,7 @@
         "webp": "es/index.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     }
   },
   "pair": {
@@ -177,7 +177,7 @@
         "webp": "en/pair.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     },
     "es": {
       "duration": 4.125,
@@ -188,7 +188,7 @@
         "webp": "es/pair.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     }
   },
   "tui": {
@@ -201,7 +201,7 @@
         "webp": "en/tui.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     },
     "es": {
       "duration": 25.0,
@@ -212,7 +212,7 @@
         "webp": "es/tui.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     }
   },
   "voice-call": {
@@ -225,7 +225,7 @@
         "webp": "en/voice-call.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     },
     "es": {
       "duration": 8.416667,
@@ -236,7 +236,7 @@
         "webp": "es/voice-call.webp"
       },
       "recorded_date": "2026-12-11",
-      "version": "1.5.2"
+      "version": "2.0.0"
     }
   }
 }
