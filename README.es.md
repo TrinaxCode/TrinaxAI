@@ -43,13 +43,13 @@ una aplicación web progresiva (PWA) instalable.
 
 ### Pregunta a tus archivos
 
-Pregunta en lenguaje natural y recibe una respuesta que cita el archivo de donde sale. Abre la fuente citada para comprobarla antes de fiarte de la respuesta.
+Pregunta en lenguaje natural y recibe una respuesta que cita el archivo de donde sale. Abre la fuente citada para comprobarla antes de confiar en la respuesta.
 
-[Docs →](docs/CLI_REFERENCE.es.md#chat-y-consultas)
+[Docs →](docs/CLI_REFERENCE.es.md#chat-y-consultas) · <a href="docs/assets/media/es/chat-rag.mp4">Video completo (MP4)</a>
 
 </td>
 <td width="62%">
-  <a href="docs/CLI_REFERENCE.es.md#chat-y-consultas"><picture><source srcset="docs/assets/readme/features/ask.es.webp" type="image/webp"><img src="docs/assets/readme/features/ask.es.poster.jpg" alt="Preguntando «¿Cómo emparejo mi teléfono?»: la respuesta aparece en directo y muestra los archivos fuente citados" width="100%" /></picture></a>
+  <a href="docs/assets/media/es/chat-rag.mp4"><picture><source srcset="docs/assets/media/es/chat-rag.webp" type="image/webp"><img src="docs/assets/media/es/chat-rag.poster.jpg" alt="Haciendo una pregunta en el chat de la PWA: la respuesta aparece en directo y muestra la tarjeta con la fuente citada" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -59,11 +59,11 @@ Pregunta en lenguaje natural y recibe una respuesta que cita el archivo de donde
 
 Apunta TrinaxAI a una carpeta y sigue su progreso medido paso a paso. Reindexar es incremental, así que solo se vuelve a procesar lo que cambió.
 
-[Docs →](docs/CLI_REFERENCE.es.md#indexación-y-exploración)
+[Docs →](docs/CLI_REFERENCE.es.md#indexación-y-exploración) · <a href="docs/assets/media/es/index.mp4">Video completo (MP4)</a>
 
 </td>
 <td width="62%">
-  <a href="docs/CLI_REFERENCE.es.md#indexación-y-exploración"><picture><source srcset="docs/assets/readme/features/index.es.webp" type="image/webp"><img src="docs/assets/readme/features/index.es.poster.jpg" alt="Indexando una carpeta y siguiendo las etapas de subida, lectura, división, vectores y guardado hasta que termina la indexación" width="100%" /></picture></a>
+  <a href="docs/assets/media/es/index.mp4"><picture><source srcset="docs/assets/media/es/index.webp" type="image/webp"><img src="docs/assets/media/es/index.poster.jpg" alt="Seleccionando una carpeta y siguiendo el progreso de indexación hasta completar la colección" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -71,13 +71,41 @@ Apunta TrinaxAI a una carpeta y sigue su progreso medido paso a paso. Reindexar 
 
 ### Un agente que pregunta primero
 
-Un agente de código que trabaja en un workspace que apruebas. Las acciones peligrosas esperan tu Permitir o Rechazar. Su herramienta de terminal se ejecuta en un sandbox del sistema sin red (bubblewrap en Linux, Seatbelt en macOS) y permanece desactivada en Windows; las herramientas de archivos funcionan en todas.
+Un agente de código que trabaja en un workspace que apruebas. Las acciones peligrosas esperan tu Permitir o Rechazar. Su herramienta de terminal se ejecuta en un sandbox del sistema sin red (bubblewrap en Linux, Seatbelt en macOS) y permanece desactivada en Windows; las herramientas de archivos funcionan en todas las plataformas.
 
-[Guía de seguridad →](docs/SECURITY.es.md)
+[Guía de seguridad →](docs/SECURITY.es.md) · <a href="docs/assets/media/es/agent-approval.mp4">Video completo (MP4)</a>
 
 </td>
 <td width="62%">
-  <a href="docs/SECURITY.es.md"><picture><source srcset="docs/assets/readme/features/agent.es.webp" type="image/webp"><img src="docs/assets/readme/features/agent.es.poster.jpg" alt="El agente lee un archivo, pide permiso para ejecutar un comando de shell y, tras Permitir, el comando en el sandbox imprime su resultado" width="100%" /></picture></a>
+  <a href="docs/assets/media/es/agent-approval.mp4"><picture><source srcset="docs/assets/media/es/agent-approval.webp" type="image/webp"><img src="docs/assets/media/es/agent-approval.poster.jpg" alt="El agente lee un archivo, pide permiso para ejecutar un comando de shell y, tras Permitir, el comando en el sandbox muestra su salida" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Búsqueda web y red bajo aprobación
+
+El agente puede buscar en la web, consultar páginas públicas y ejecutar comandos de instalación o descarga, pidiendo aprobación cada vez, una acción a la vez. Los comandos de red aprobados siguen confinados al sandbox de archivos. Controla el acceso a red con `TRINAXAI_AGENT_NETWORK=ask|off`.
+
+[Guía de seguridad →](docs/SECURITY.es.md#alcance) · <a href="docs/assets/media/es/agent-web.mp4">Video completo (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/es/agent-web.mp4"><picture><source srcset="docs/assets/media/es/agent-web.webp" type="image/webp"><img src="docs/assets/media/es/agent-web.poster.jpg" alt="El agente solicita aprobación para una búsqueda web y después para leer una página pública antes de devolver el resultado" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Modo llamada por voz
+
+Habla con TrinaxAI en el modo llamada de la PWA con reconocimiento de voz local (`faster-whisper`, además de `mlx-whisper` en Apple Silicon) y síntesis de voz local (funciona en macOS con `say` integrado, y en Linux y Windows con `pyttsx3`, además de Piper o Coqui opcionales). Configura modelos y límites con `TRINAXAI_VOICE_*`.
+
+[Variables de voz →](docs/ENVIRONMENT_VARIABLES.es.md#voz) · <a href="docs/assets/media/es/voice-call.mp4">Video completo (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/es/voice-call.mp4"><picture><source srcset="docs/assets/media/es/voice-call.webp" type="image/webp"><img src="docs/assets/media/es/voice-call.poster.jpg" alt="Usando el modo llamada en la PWA: una pregunta hablada se transcribe, se responde con el indicador de habla y aparece en la transcripción" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -87,27 +115,83 @@ Un agente de código que trabaja en un workspace que apruebas. Las acciones peli
 
 Activa el acceso por red, genera un código de un solo uso en el host y empareja otro dispositivo. Cada dispositivo recibe solo los permisos que concedas, y puedes revocarlo después.
 
-[Pairing LAN →](docs/NETWORK_PAIRING.es.md)
+[Pairing LAN →](docs/NETWORK_PAIRING.es.md) · <a href="docs/assets/media/es/pair.mp4">Video completo (MP4)</a>
 
 </td>
 <td width="62%">
-  <a href="docs/NETWORK_PAIRING.es.md"><picture><source srcset="docs/assets/readme/features/pair.es.webp" type="image/webp"><img src="docs/assets/readme/features/pair.es.poster.jpg" alt="Generando un código de un solo uso para otro dispositivo, con los permisos que recibirá" width="100%" /></picture></a>
+  <a href="docs/assets/media/es/pair.mp4"><picture><source srcset="docs/assets/media/es/pair.webp" type="image/webp"><img src="docs/assets/media/es/pair.poster.jpg" alt="Generando un código de emparejamiento de un solo uso para otro dispositivo junto con los permisos que recibirá" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Interfaz de terminal a pantalla completa
+
+Ejecuta `trinaxai` (o `trinaxai chat` / `trinaxai agent`) para abrir la interfaz de terminal a pantalla completa hecha con Textual, con paleta de comandos `/`, menciones de archivos `@` y modos de permisos con `Shift+Tab`. Pasa `--classic` para mantener el REPL por líneas.
+
+[Referencia CLI →](docs/CLI_REFERENCE.es.md#chat-y-consultas) · <a href="docs/assets/media/es/tui.mp4">Video completo (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/es/tui.mp4"><picture><source srcset="docs/assets/media/es/tui.webp" type="image/webp"><img src="docs/assets/media/es/tui.poster.jpg" alt="Interfaz de terminal Textual a pantalla completa mostrando una respuesta en directo, modos de permisos con Shift+Tab, la paleta de comandos slash, una mención de archivo y un comando aprobado" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Agente de código en la terminal
+
+Ejecuta `trinaxai agent` desde cualquier workspace para inspeccionar archivos, editar código y ejecutar comandos en sandbox tras tu aprobación, tanto en la TUI como en el REPL `--classic` o en órdenes de un solo paso.
+
+[Flujo del agente →](docs/CLI_REFERENCE.es.md#flujo-del-agente) · <a href="docs/assets/media/es/cli-agent.mp4">Video completo (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/es/cli-agent.mp4"><picture><source srcset="docs/assets/media/es/cli-agent.webp" type="image/webp"><img src="docs/assets/media/es/cli-agent.poster.jpg" alt="Ejecutando trinaxai agent en la terminal para editar un archivo del workspace tras la aprobación explícita del usuario" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Investigación profunda desde la CLI
+
+Ejecuta `trinaxai research` para sintetizar respuestas en varios pasos con fuentes citadas a partir de tus documentos indexados, o añade `--web` para apoyar el informe en búsqueda web.
+
+[Referencia CLI →](docs/CLI_REFERENCE.es.md#chat-y-consultas) · <a href="docs/assets/media/es/cli-research.mp4">Video completo (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/es/cli-research.mp4"><picture><source srcset="docs/assets/media/es/cli-research.webp" type="image/webp"><img src="docs/assets/media/es/cli-research.poster.jpg" alt="Ejecutando trinaxai research en la terminal y recibiendo una respuesta sintetizada con fuentes citadas" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Comprobaciones de salud y diagnóstico
+
+Ejecuta `trinaxai doctor` (o `trinaxai doctor --strict --json`) y `trinaxai status` para revisar la instalación, Ollama, los servicios activos, el enlace en loopback, la disponibilidad de voz, el sandbox de shell del agente y el índice de documentos.
+
+[Ciclo de vida y diagnóstico →](docs/CLI_REFERENCE.es.md#ciclo-de-vida-y-diagnóstico) · <a href="docs/assets/media/es/cli-doctor.mp4">Video completo (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/es/cli-doctor.mp4"><picture><source srcset="docs/assets/media/es/cli-doctor.webp" type="image/webp"><img src="docs/assets/media/es/cli-doctor.poster.jpg" alt="Ejecutando trinaxai doctor y trinaxai status en la terminal para revisar el estado de los servicios y las comprobaciones locales" width="100%" /></picture></a>
 </td>
 </tr>
 </table>
 
-<sub>Las animaciones son grabaciones reales de la app web de TrinaxAI, aceleradas en los tramos de espera. Los modelos locales pequeños pueden equivocarse; consulta los [límites conocidos](#límites-conocidos).</sub>
+<sub>Las animaciones son grabaciones reales de la app web y la interfaz de terminal de TrinaxAI, aceleradas en los tramos de espera. Haz clic en cualquier clip para ver el video MP4 en calidad completa. Los modelos locales pequeños pueden equivocarse; consulta los [límites conocidos](#límites-conocidos).</sub>
 
 **También incluye:**
 
-- **[Modelos locales a la medida de tu equipo](#modelos-y-hardware)**: la configuración detecta CPU, memoria, GPU y VRAM y elige un perfil `8gb`, `16gb`, `32gb` o `64gb`. El perfil `8gb` funciona solo con CPU.
+- **[Modelos locales a la medida de tu equipo](#modelos-y-hardware)**: la configuración detecta CPU, memoria, GPU y VRAM y elige un perfil `8gb`, `16gb`, `32gb`, `64gb` o `128gb`. El perfil `8gb` funciona solo con CPU.
 - **Enrutamiento por tipo de tarea**: chat local con Ollama y enrutamiento para chat, código, razonamiento y matemáticas.
 - **RAG híbrido**: búsqueda sobre código y documentos con citas, colecciones e indexación incremental.
 - **Investigación profunda**: `trinaxai research "..." --depth 2`; añade `--web` para apoyarla en búsqueda web.
 - **Búsqueda web, memoria, voz y visión**: todo opcional.
-- **Una interfaz de terminal**: chat, indexación, investigación, diagnósticos y exportaciones desde cualquier directorio.
-- **Una PWA instalable**: HTTPS, para escritorio y móvil, con emparejamiento por scopes.
-- **Español e inglés**: el instalador y la app.
+- **Interfaz de terminal a pantalla completa y CLI**: `trinaxai` abre la TUI de Textual (`--classic` mantiene el REPL por líneas) para chat, agente, indexación, investigación, diagnósticos y exportaciones desde cualquier directorio.
+- **Una PWA instalable**: HTTPS, para escritorio y móvil, con modo llamada y emparejamiento por scopes.
+- **Español e inglés**: el instalador, la CLI y la app.
 - **Comprobaciones de salud**: `trinaxai doctor` y `trinaxai status` revisan la instalación y sus servicios.
 
 ---
@@ -126,6 +210,7 @@ La configuración elige un perfil según la memoria y los recursos gráficos:
 
 El perfil `8gb` funciona solo con CPU. Consulta la
 [referencia de configuración](docs/CONFIGURATION.es.md) para modelos y recursos.
+Consulta la [evaluación de modelos](docs/MODEL_EVALUATION.es.md) y los [benchmarks de modelos](docs/MODEL_BENCHMARK.es.md) para ver el arnés de evaluación y los resultados medidos.
 
 ---
 

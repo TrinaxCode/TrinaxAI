@@ -45,11 +45,11 @@ progressive web app (PWA).
 
 Ask in plain language and get an answer that cites the file it came from. Open the cited source to check it before you rely on the answer.
 
-[Docs →](docs/CLI_REFERENCE.md#chat-and-queries)
+[Docs →](docs/CLI_REFERENCE.md#chat-and-queries) · <a href="docs/assets/media/en/chat-rag.mp4">Full video (MP4)</a>
 
 </td>
 <td width="62%">
-  <a href="docs/CLI_REFERENCE.md"><picture><source srcset="docs/assets/readme/features/ask.en.webp" type="image/webp"><img src="docs/assets/readme/features/ask.en.poster.jpg" alt="Asking &quot;How do I pair my phone?&quot;: the answer streams in and shows the cited source files" width="100%" /></picture></a>
+  <a href="docs/assets/media/en/chat-rag.mp4"><picture><source srcset="docs/assets/media/en/chat-rag.webp" type="image/webp"><img src="docs/assets/media/en/chat-rag.poster.jpg" alt="Asking a question in the PWA chat: the answer streams in and displays the cited source card" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -59,11 +59,11 @@ Ask in plain language and get an answer that cites the file it came from. Open t
 
 Point TrinaxAI at a folder and follow its measured progress step by step. Re-indexing is incremental, so only what changed is processed again.
 
-[Docs →](docs/CLI_REFERENCE.md#indexing-and-exploration)
+[Docs →](docs/CLI_REFERENCE.md#indexing-and-exploration) · <a href="docs/assets/media/en/index.mp4">Full video (MP4)</a>
 
 </td>
 <td width="62%">
-  <a href="docs/CLI_REFERENCE.md"><picture><source srcset="docs/assets/readme/features/index.en.webp" type="image/webp"><img src="docs/assets/readme/features/index.en.poster.jpg" alt="Indexing a folder and following the upload, reading, splitting, vectors, and saving stages until indexing completes" width="100%" /></picture></a>
+  <a href="docs/assets/media/en/index.mp4"><picture><source srcset="docs/assets/media/en/index.webp" type="image/webp"><img src="docs/assets/media/en/index.poster.jpg" alt="Selecting a folder and following indexing progress until the collection finishes indexing" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -73,11 +73,39 @@ Point TrinaxAI at a folder and follow its measured progress step by step. Re-ind
 
 A coding agent that works in a workspace you approve. Dangerous actions wait for your Allow or Reject. Its terminal tool runs in a networkless OS sandbox (bubblewrap on Linux, Seatbelt on macOS) and stays disabled on Windows; the file tools work everywhere.
 
-[Security guide →](docs/SECURITY.md)
+[Security guide →](docs/SECURITY.md) · <a href="docs/assets/media/en/agent-approval.mp4">Full video (MP4)</a>
 
 </td>
 <td width="62%">
-  <a href="docs/SECURITY.md"><picture><source srcset="docs/assets/readme/features/agent.en.webp" type="image/webp"><img src="docs/assets/readme/features/agent.en.poster.jpg" alt="The agent reads a file, then asks permission to run a shell command; after Allow the sandboxed command prints its result" width="100%" /></picture></a>
+  <a href="docs/assets/media/en/agent-approval.mp4"><picture><source srcset="docs/assets/media/en/agent-approval.webp" type="image/webp"><img src="docs/assets/media/en/agent-approval.poster.jpg" alt="The agent reads a file, then asks permission to run a shell command; after Allow, the sandboxed command prints its output" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Web search and network on approval
+
+The agent can search the web, fetch public pages, and run install or download commands, always asking for approval one action at a time. Approved network commands stay inside the filesystem sandbox. Control network access with `TRINAXAI_AGENT_NETWORK=ask|off`.
+
+[Security guide →](docs/SECURITY.md#scope) · <a href="docs/assets/media/en/agent-web.mp4">Full video (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/en/agent-web.mp4"><picture><source srcset="docs/assets/media/en/agent-web.webp" type="image/webp"><img src="docs/assets/media/en/agent-web.poster.jpg" alt="The agent requests approval for a web search and then for fetching a public web page before returning the result" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Voice call mode
+
+Talk to TrinaxAI in PWA call mode with local speech-to-text (`faster-whisper`, plus `mlx-whisper` on Apple Silicon) and local text-to-speech (works on macOS with built-in `say`, and on Linux and Windows with `pyttsx3`, plus optional Piper or Coqui). Configure models and limits with `TRINAXAI_VOICE_*`.
+
+[Voice variables →](docs/ENVIRONMENT_VARIABLES.md#voice) · <a href="docs/assets/media/en/voice-call.mp4">Full video (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/en/voice-call.mp4"><picture><source srcset="docs/assets/media/en/voice-call.webp" type="image/webp"><img src="docs/assets/media/en/voice-call.poster.jpg" alt="Using call mode in the PWA: a spoken question is transcribed, answered with a speaking indicator, and shown in the transcript" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>
@@ -87,27 +115,83 @@ A coding agent that works in a workspace you approve. Dangerous actions wait for
 
 Turn on network access, generate a one-time code on the host, and pair another device. Each device gets only the permissions you grant, and you can revoke it later.
 
-[LAN pairing →](docs/NETWORK_PAIRING.md)
+[LAN pairing →](docs/NETWORK_PAIRING.md) · <a href="docs/assets/media/en/pair.mp4">Full video (MP4)</a>
 
 </td>
 <td width="62%">
-  <a href="docs/NETWORK_PAIRING.md"><picture><source srcset="docs/assets/readme/features/pair.en.webp" type="image/webp"><img src="docs/assets/readme/features/pair.en.poster.jpg" alt="Generating a one-time code for another device, with the permissions it will receive" width="100%" /></picture></a>
+  <a href="docs/assets/media/en/pair.mp4"><picture><source srcset="docs/assets/media/en/pair.webp" type="image/webp"><img src="docs/assets/media/en/pair.poster.jpg" alt="Generating a one-time pairing code for another device along with the permissions it will receive" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Full-screen terminal UI
+
+Run `trinaxai` (or `trinaxai chat` / `trinaxai agent`) to open the full-screen Textual terminal interface with a `/` command palette, `@` workspace file mentions, and `Shift+Tab` permission modes. Pass `--classic` to keep the line-based REPL.
+
+[CLI reference →](docs/CLI_REFERENCE.md#chat-and-queries) · <a href="docs/assets/media/en/tui.mp4">Full video (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/en/tui.mp4"><picture><source srcset="docs/assets/media/en/tui.webp" type="image/webp"><img src="docs/assets/media/en/tui.poster.jpg" alt="Full-screen Textual terminal UI showing a streaming answer, Shift+Tab permission modes, the slash command palette, a file mention, and an approved command" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Coding agent in the terminal
+
+Run `trinaxai agent` from any workspace to inspect files, edit code, and run sandboxed commands after approval—in the TUI, the `--classic` REPL, or one-shot prompts.
+
+[Agent workflow →](docs/CLI_REFERENCE.md#agent-workflow) · <a href="docs/assets/media/en/cli-agent.mp4">Full video (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/en/cli-agent.mp4"><picture><source srcset="docs/assets/media/en/cli-agent.webp" type="image/webp"><img src="docs/assets/media/en/cli-agent.poster.jpg" alt="Running trinaxai agent in the terminal to edit a workspace file after explicit user approval" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Deep research from the CLI
+
+Run `trinaxai research` to synthesize multi-step answers with cited sources from your indexed documents, or add `--web` to ground the report on web search.
+
+[CLI reference →](docs/CLI_REFERENCE.md#chat-and-queries) · <a href="docs/assets/media/en/cli-research.mp4">Full video (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/en/cli-research.mp4"><picture><source srcset="docs/assets/media/en/cli-research.webp" type="image/webp"><img src="docs/assets/media/en/cli-research.poster.jpg" alt="Running trinaxai research in the terminal and receiving a synthesized answer with cited sources" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="38%" valign="middle">
+
+### Health checks and diagnostics
+
+Run `trinaxai doctor` (or `trinaxai doctor --strict --json`) and `trinaxai status` to check the installation, Ollama, running services, loopback binding, voice readiness, agent shell sandbox, and document index.
+
+[Lifecycle & diagnostics →](docs/CLI_REFERENCE.md#lifecycle-and-diagnostics) · <a href="docs/assets/media/en/cli-doctor.mp4">Full video (MP4)</a>
+
+</td>
+<td width="62%">
+  <a href="docs/assets/media/en/cli-doctor.mp4"><picture><source srcset="docs/assets/media/en/cli-doctor.webp" type="image/webp"><img src="docs/assets/media/en/cli-doctor.poster.jpg" alt="Running trinaxai doctor and trinaxai status in the terminal to inspect service health and local checks" width="100%" /></picture></a>
 </td>
 </tr>
 </table>
 
-<sub>The animations are real recordings of the TrinaxAI web app, sped up in the quiet parts. Small local models can be wrong; see [known limits](#known-limits).</sub>
+<sub>The animations are real recordings of the TrinaxAI web app and terminal interface, sped up in the quiet parts. Click any clip for the full-quality MP4 video. Small local models can be wrong; see [known limits](#known-limits).</sub>
 
 **Also in the box:**
 
-- **[Local models sized to your machine](#models-and-hardware)**: setup detects CPU, memory, GPU, and VRAM and picks an `8gb`, `16gb`, `32gb`, or `64gb` profile. The `8gb` profile works with CPU-only hardware.
+- **[Local models sized to your machine](#models-and-hardware)**: setup detects CPU, memory, GPU, and VRAM and picks an `8gb`, `16gb`, `32gb`, `64gb`, or `128gb` profile. The `8gb` profile works with CPU-only hardware.
 - **Task-aware routing**: local Ollama chat with routing for chat, code, reasoning, and math.
 - **Hybrid RAG**: search over code and documents with citations, collections, and incremental indexing.
 - **Deep research**: `trinaxai research "..." --depth 2`, and add `--web` to ground it on web search.
 - **Web search, memory, voice, and vision**: all optional.
-- **A terminal interface**: chat, indexing, research, diagnostics, and exports from any directory.
-- **An installable PWA**: HTTPS, for desktop and mobile, with scoped device pairing.
-- **English and Spanish**: the installer and the app.
+- **Full-screen terminal UI and CLI**: `trinaxai` opens the Textual TUI (`--classic` keeps the line-based REPL) for chat, agent, indexing, research, diagnostics, and exports from any directory.
+- **An installable PWA**: HTTPS, for desktop and mobile, with call mode and scoped device pairing.
+- **English and Spanish**: the installer, CLI, and app.
 - **Health checks**: `trinaxai doctor` and `trinaxai status` check the installation and its services.
 
 ---
@@ -126,6 +210,7 @@ Setup chooses a model profile from available memory and GPU resources:
 
 The `8gb` profile works with CPU-only hardware. See the
 [configuration reference](docs/CONFIGURATION.md) for model and resource settings.
+See [model evaluation](docs/MODEL_EVALUATION.md) and [model benchmarks](docs/MODEL_BENCHMARK.md) for the evaluation harness and measured results.
 
 ---
 
