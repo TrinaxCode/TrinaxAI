@@ -1,7 +1,7 @@
 {
   "agent-approval": {
     "en": {
-      "duration": 14.333008,
+      "duration": 10.875,
       "files": {
         "mp4": "en/agent-approval.mp4",
         "poster": "en/agent-approval.poster.jpg",
@@ -10,11 +10,46 @@
       },
       "recorded_date": "2026-12-11",
       "version": "1.5.2"
+    },
+    "es": {
+      "duration": 16.583008,
+      "files": {
+        "mp4": "es/agent-approval.mp4",
+        "poster": "es/agent-approval.poster.jpg",
+        "webm": "es/agent-approval.webm",
+        "webp": "es/agent-approval.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    }
+  },
+  "agent-web": {
+    "en": {
+      "duration": 10.708333,
+      "files": {
+        "mp4": "en/agent-web.mp4",
+        "poster": "en/agent-web.poster.jpg",
+        "webm": "en/agent-web.webm",
+        "webp": "en/agent-web.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    },
+    "es": {
+      "duration": 16.5,
+      "files": {
+        "mp4": "es/agent-web.mp4",
+        "poster": "es/agent-web.poster.jpg",
+        "webm": "es/agent-web.webm",
+        "webp": "es/agent-web.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
     }
   },
   "chat-rag": {
     "en": {
-      "duration": 10.125,
+      "duration": 8.333333,
       "files": {
         "mp4": "en/chat-rag.mp4",
         "poster": "en/chat-rag.poster.jpg",
@@ -23,11 +58,46 @@
       },
       "recorded_date": "2026-12-11",
       "version": "1.5.2"
+    },
+    "es": {
+      "duration": 8.916667,
+      "files": {
+        "mp4": "es/chat-rag.mp4",
+        "poster": "es/chat-rag.poster.jpg",
+        "webm": "es/chat-rag.webm",
+        "webp": "es/chat-rag.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    }
+  },
+  "cli-agent": {
+    "en": {
+      "duration": 5.041667,
+      "files": {
+        "mp4": "en/cli-agent.mp4",
+        "poster": "en/cli-agent.poster.jpg",
+        "webm": "en/cli-agent.webm",
+        "webp": "en/cli-agent.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    },
+    "es": {
+      "duration": 5.041667,
+      "files": {
+        "mp4": "es/cli-agent.mp4",
+        "poster": "es/cli-agent.poster.jpg",
+        "webm": "es/cli-agent.webm",
+        "webp": "es/cli-agent.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
     }
   },
   "cli-doctor": {
     "en": {
-      "duration": 2.541667,
+      "duration": 5.333333,
       "files": {
         "mp4": "en/cli-doctor.mp4",
         "poster": "en/cli-doctor.poster.jpg",
@@ -36,11 +106,46 @@
       },
       "recorded_date": "2026-12-11",
       "version": "1.5.2"
+    },
+    "es": {
+      "duration": 5.041667,
+      "files": {
+        "mp4": "es/cli-doctor.mp4",
+        "poster": "es/cli-doctor.poster.jpg",
+        "webm": "es/cli-doctor.webm",
+        "webp": "es/cli-doctor.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    }
+  },
+  "cli-research": {
+    "en": {
+      "duration": 5.041667,
+      "files": {
+        "mp4": "en/cli-research.mp4",
+        "poster": "en/cli-research.poster.jpg",
+        "webm": "en/cli-research.webm",
+        "webp": "en/cli-research.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    },
+    "es": {
+      "duration": 5.041667,
+      "files": {
+        "mp4": "es/cli-research.mp4",
+        "poster": "es/cli-research.poster.jpg",
+        "webm": "es/cli-research.webm",
+        "webp": "es/cli-research.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
     }
   },
   "index": {
     "en": {
-      "duration": 8.083008,
+      "duration": 8.083333,
       "files": {
         "mp4": "en/index.mp4",
         "poster": "en/index.poster.jpg",
@@ -49,16 +154,86 @@
       },
       "recorded_date": "2026-12-11",
       "version": "1.5.2"
+    },
+    "es": {
+      "duration": 8.083008,
+      "files": {
+        "mp4": "es/index.mp4",
+        "poster": "es/index.poster.jpg",
+        "webm": "es/index.webm",
+        "webp": "es/index.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
     }
   },
   "pair": {
     "en": {
-      "duration": 4.208333,
+      "duration": 4.125,
       "files": {
         "mp4": "en/pair.mp4",
         "poster": "en/pair.poster.jpg",
         "webm": "en/pair.webm",
         "webp": "en/pair.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    },
+    "es": {
+      "duration": 4.125,
+      "files": {
+        "mp4": "es/pair.mp4",
+        "poster": "es/pair.poster.jpg",
+        "webm": "es/pair.webm",
+        "webp": "es/pair.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    }
+  },
+  "tui": {
+    "en": {
+      "duration": 14.375,
+      "files": {
+        "mp4": "en/tui.mp4",
+        "poster": "en/tui.poster.jpg",
+        "webm": "en/tui.webm",
+        "webp": "en/tui.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    },
+    "es": {
+      "duration": 15.125,
+      "files": {
+        "mp4": "es/tui.mp4",
+        "poster": "es/tui.poster.jpg",
+        "webm": "es/tui.webm",
+        "webp": "es/tui.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    }
+  },
+  "voice-call": {
+    "en": {
+      "duration": 9.208008,
+      "files": {
+        "mp4": "en/voice-call.mp4",
+        "poster": "en/voice-call.poster.jpg",
+        "webm": "en/voice-call.webm",
+        "webp": "en/voice-call.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    },
+    "es": {
+      "duration": 8.416667,
+      "files": {
+        "mp4": "es/voice-call.mp4",
+        "poster": "es/voice-call.poster.jpg",
+        "webm": "es/voice-call.webm",
+        "webp": "es/voice-call.webp"
       },
       "recorded_date": "2026-12-11",
       "version": "1.5.2"

@@ -1,6 +1,4 @@
-Type "trinaxai --lang {lang} research "
-Type {argument}
-Type " --depth 1 --no-thinking --session recording"
+Type {command}
 Enter
-Wait+Line@105s /trinax-demo \$/
-Sleep 3s
+Wait+Screen@300s /source\(s\):|Saved session: recording|Sesión guardada: recording/
+Sleep 8s

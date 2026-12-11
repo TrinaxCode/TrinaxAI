@@ -4,5 +4,5 @@ Enter
 Wait+Screen@75s /(Allow|Permitir) write_file/
 Sleep 2s
 Enter
-Wait+Line@70s /trinax-demo \$/
+Wait+Screen@150s /overwrote checklist\.txt/
 Sleep 3s

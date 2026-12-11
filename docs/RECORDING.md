@@ -14,18 +14,19 @@ Pillow with WebP support. Install any dependencies
 required by your VHS build, such as `ttyd`, before recording.
 Run Ollama at `127.0.0.1:11434` with `qwen3.5:4b` and
 `qwen3-embedding:0.6b` already downloaded. The recorder does not install
-dependencies or pull models.
+dependencies or pull Ollama models. The call clip can download its speech
+model into scratch, as described below.
 
 | Clip | Captures |
 | --- | --- |
 | `chat-rag` | A question against the seeded collection, plus its source card |
 | `index` | Selecting the demo folder, indexing progress, and the result |
 | `agent-approval` | Reading the guide, reviewing and allowing an exact read-only command, and its output |
-| `agent-web` | A web search request, approval, and results |
+| `agent-web` | A web search approval, then a page fetch approval. `RECORD_WEB=0` records `web_fetch` of `https://example.com` |
 | `pair` | Generating a single-use pairing code on the temporary host |
-| `voice-call` | A synthetic microphone utterance, a reply with the speaking indicator, and the transcript |
-| `tui` | Full-screen chat, Shift+Tab modes, the slash palette, and a file mention |
-| `cli-research` | Depth-one local research |
+| `voice-call` | A synthetic microphone utterance, a reply with the speaking indicator, the transcript, and the reply audio when it is captured |
+| `tui` | Full-screen agent, a streaming answer, Shift+Tab modes, the slash palette, a file mention, and an approved command |
+| `cli-research` | Depth-one local research through its cited answer |
 | `cli-agent` | A classic agent turn that edits the demo checklist after approval |
 | `cli-doctor` | Doctor and status in the temporary installation, not the installed product |
 
@@ -47,10 +48,25 @@ attempt fails, check its `backend.log`, `gateway.log`, `pwa-build.log`, and
 and connect to local Ollama. In a batch, failed clips set a nonzero exit code;
 a single skipped clip exits with code 77.
 
-The web demo is disabled by default. Set `TRINAXAI_RECORD_WEB=1` only when
-authorized to send its fixed Python documentation query anonymously to
-DuckDuckGo. For the call demo, install the voice extras and set
-`TRINAXAI_RECORD_STT_MODEL` to a previously downloaded faster-whisper model
-directory. The recorder copies the model into scratch and uses macOS `say`
-to prepare the microphone input. Playwright video does not capture playback
-audio; the call clip uses the visible transcript and speaking indicator.
+The web clip uses the default DuckDuckGo provider and no API key. It shows
+the search approval and then a page-fetch approval. Set `RECORD_WEB=0` to
+skip the live search and record `web_fetch` of `https://example.com` instead.
+If the probe or the live search is blocked, the probe is retried once and
+the clip records that same `example.com` fetch. `RECORD_WEB_MODE` is set by
+the recorder for one attempt (`search` or `fetch`).
+
+For the call clip, macOS `say` prepares the microphone sample. Set
+`RECORD_STT_MODEL` to an existing faster-whisper model directory to copy
+that model into scratch. When it is unset, Apple Silicon uses `mlx-whisper`:
+the recorder downloads `mlx-community/whisper-small-mlx` into the scratch
+directory and points the temporary install at that snapshot. The isolated
+home does not read a user Hugging Face cache. When the spoken reply is
+captured, the MP4 and WebM include that audio, time-compressed with the
+picture. The poster and animated WebP stay silent.
+
+Recorder-only variables use the `RECORD_` prefix. An operator sets
+`RECORD_WEB` and `RECORD_STT_MODEL`. The recorder sets `RECORD_WEB_MODE`,
+`RECORD_URL`, `RECORD_API`, `RECORD_WORKSPACE`, `RECORD_LANG`,
+`RECORD_MODEL`, `RECORD_CLIP`, `RECORD_PROMPT`, `RECORD_FETCH_PROMPT`,
+`RECORD_PYTHON_FETCH`, `RECORD_SCRATCH`, `RECORD_MIC`, and
+`RECORD_PLAYWRIGHT` for one attempt.

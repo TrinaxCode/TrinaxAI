@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.RECORD_PLAYWRIGHT);
 
@@ -9,7 +10,11 @@ const local = (en, es) => lang === 'es' ? es : en;
 const dimensions = { width: 1280, height: 720 };
 const pause = (page, ms = 900) => page.waitForTimeout(ms);
 const byButton = (page, name) => page.getByRole('button', { name, exact: true });
-const timeout = 95_000;
+const timeout = env.RECORD_CLIP === 'agent-web' || env.RECORD_CLIP === 'voice-call' ? 140_000 : 95_000;
+
+function note(text) {
+  fs.appendFileSync(path.join(env.RECORD_SCRATCH, 'web-result.txt'), `${text}\n`);
+}
 
 class Skip extends Error {}
 
@@ -43,7 +48,21 @@ async function contextFor(browser, record) {
     for (const [key, value] of Object.entries(defaults)) localStorage.setItem(key, value);
     if (clip === 'voice-call') {
       // Headless Chromium does not provide reliable Web Speech recognition;
-      // let the product select its actual local STT fallback.
+      // let the product select its actual local STT fallback. An empty voice
+      // list also sends the spoken reply through the local TTS backend.
+      const synthesis = {
+        getVoices: () => [],
+        speak() {},
+        cancel() {},
+        pause() {},
+        resume() {},
+        addEventListener() {},
+        removeEventListener() {},
+        pending: false,
+        speaking: false,
+        paused: false,
+      };
+      Object.defineProperty(window, 'speechSynthesis', { configurable: true, get: () => synthesis });
       Object.defineProperties(window, {
         SpeechRecognition: { value: undefined },
         webkitSpeechRecognition: { value: undefined },
@@ -80,6 +99,13 @@ async function send(page, input) {
   await byButton(page, local('Send', 'Enviar')).click();
 }
 
+async function sendText(page, text) {
+  const input = page.locator('textarea').last();
+  await input.fill(text);
+  await pause(page);
+  await byButton(page, local('Send', 'Enviar')).click();
+}
+
 async function chat(page) {
   await open(page);
   await byButton(page, 'RAG').click();
@@ -98,35 +124,90 @@ async function pair(page) {
   await page.getByRole('heading', { name: local('Code ready to share', 'Código listo para compartir') }).waitFor();
 }
 
+async function approve(page, check) {
+  const allow = byButton(page, local('Allow', 'Permitir'));
+  await allow.waitFor({ timeout });
+  const value = (await allow.locator('../../..').locator('pre').first().innerText()).trim();
+  const scope = allow.locator('../../../..');
+  if (!await check(scope, value)) throw new Error(`Unexpected tool request; not approved: ${value}`);
+  await pause(page, 1800);
+  await allow.click();
+  await allow.waitFor({ state: 'hidden', timeout });
+  return value;
+}
+
+async function approveFetch(page, pattern) {
+  await approve(page, async (scope, value) => pattern.test(value)
+    && await scope.getByText('web_fetch', { exact: true }).isVisible());
+  await page.locator('pre').filter({ hasText: /Fetched:/ }).first().waitFor({ timeout });
+}
+
+async function settleSearch(page) {
+  const deadline = Date.now() + timeout;
+  const allowName = local('Allow', 'Permitir');
+  while (Date.now() < deadline) {
+    const allow = byButton(page, allowName);
+    if (await allow.isVisible() && await allow.locator('../../../..').getByText('web_fetch', { exact: true }).isVisible()) {
+      const preview = (await allow.locator('../../..').locator('pre').first().innerText()).trim();
+      if (!/^https?:\/\//i.test(preview)) throw new Error(`Unexpected fetch request: ${preview}`);
+      await pause(page, 1200);
+      await allow.click();
+      await allow.waitFor({ state: 'hidden', timeout });
+      await page.locator('pre').filter({ hasText: /Fetched:/ }).first().waitFor({ timeout });
+      return 'fetched';
+    }
+    if (await page.locator('pre').filter({ hasText: /https?:\/\/(?:docs\.)?python\.org|uddg=https/i }).count()) {
+      return 'results';
+    }
+    if (await page.getByText(/tool_status=degraded|temporarily blocked|DuckDuckGo/i).count()) return 'blocked';
+    await page.waitForTimeout(500);
+  }
+  return 'timeout';
+}
+
 async function agent(page, web) {
   await open(page, '#/agent');
   if (web) {
     const toggle = page.getByRole('button', { name: /Web search (on|off)|Búsqueda web (activada|desactivada)/i });
-    if (!await toggle.isVisible()) {
-      // Wait for the interface before deciding that a feature is absent.
-      await page.locator('textarea').waitFor();
-      if (!await toggle.isVisible()) throw new Skip('Agent web control is not available in this checkout.');
-    }
+    await page.locator('textarea').waitFor();
+    if (!await toggle.isVisible()) throw new Skip('Agent web control is not available in this checkout.');
     if (/off|desactivada/i.test(await toggle.getAttribute('aria-label') || '')) await toggle.click();
   }
   await send(page, page.locator('textarea').last());
-  const allow = byButton(page, local('Allow', 'Permitir'));
-  await allow.waitFor({ timeout });
-  const preview = allow.locator('../../..').locator('pre').first();
-  const value = (await preview.innerText()).trim();
-  if (!web && value !== '$ wc -l field-guide.md') throw new Error(`Unexpected command; not approved: ${value}`);
-  if (web && (!/python/i.test(value) || !await allow.locator('../../../..')
-    .getByText('web_search', { exact: true }).isVisible())) {
-    throw new Error('Unexpected web tool request; not approved');
+  if (!web) {
+    const allow = byButton(page, local('Allow', 'Permitir'));
+    await allow.waitFor({ timeout });
+    const value = (await allow.locator('../../..').locator('pre').first().innerText()).trim();
+    if (value !== '$ wc -l field-guide.md') throw new Error(`Unexpected command; not approved: ${value}`);
+    await page.getByText('read_file', { exact: true }).first().waitFor();
+    await pause(page, 1800);
+    await allow.click();
+    await allow.waitFor({ state: 'hidden', timeout });
+    await page.locator('pre')
+      .filter({ hasText: /^(?:\[exit 0[^\]]*\]\s*)?\s*4\s+field-guide\.md\s*$/ })
+      .first().waitFor({ timeout });
+    return;
   }
-  if (!web) await page.getByText('read_file', { exact: true }).first().waitFor();
-  await pause(page, 1800);
-  await allow.click();
-  await allow.waitFor({ state: 'hidden', timeout });
-  if (!web) await page.locator('pre')
-    .filter({ hasText: /^(?:\[exit 0[^\]]*\]\s*)?\s*4\s+field-guide\.md\s*$/ })
-    .first().waitFor({ timeout });
-  else await page.locator('pre').filter({ hasText: /https?:\/\/(?:docs\.)?python\.org/i }).first().waitFor({ timeout });
+  if (env.RECORD_WEB_MODE === 'fetch') {
+    note('agent-web live path: web_fetch https://example.com');
+    await approveFetch(page, /example\.com/i);
+    return;
+  }
+  await approve(page, async (scope, value) => /python/i.test(value)
+    && await scope.getByText('web_search', { exact: true }).isVisible());
+  const outcome = await settleSearch(page);
+  if (outcome === 'fetched') {
+    note('agent-web live path: DuckDuckGo web_search plus web_fetch');
+    return;
+  }
+  const blocked = outcome !== 'results';
+  const fetchPrompt = blocked ? env.RECORD_FETCH_PROMPT : env.RECORD_PYTHON_FETCH;
+  const pattern = blocked ? /example\.com/i : /docs\.python\.org/i;
+  note(blocked
+    ? `agent-web live path: search ${outcome}; falling back to web_fetch https://example.com`
+    : 'agent-web live path: DuckDuckGo web_search, then web_fetch https://docs.python.org/3/');
+  await sendText(page, fetchPrompt);
+  await approveFetch(page, pattern);
 }
 
 async function voice(page) {
@@ -137,12 +218,21 @@ async function voice(page) {
   }
   const stt = page.waitForResponse(response =>
     response.url().endsWith('/v1/voice/stt') && response.ok(), { timeout });
+  const tts = page.waitForResponse(response =>
+    response.url().includes('/v1/voice/tts') && response.ok(), { timeout }).catch(() => null);
   await byButton(page, local('Call mode', 'Modo llamada')).click();
   const data = await (await stt).json();
   const transcript = data.text?.trim();
   if (!transcript) throw new Error('The fake microphone produced no transcript');
   await page.locator('[data-call-state="speaking"] .voice-call-caption')
     .filter({ hasText: /\S/ }).waitFor({ timeout });
+  const spoken = await tts;
+  if (spoken) {
+    const body = await spoken.body();
+    if (body.length) fs.writeFileSync(path.join(env.RECORD_SCRATCH, 'reply.wav'), body);
+  } else {
+    console.error('voice: reply audio was not captured');
+  }
   await pause(page);
   await byButton(page, local('Exit call mode', 'Salir del modo llamada')).click();
   await page.getByText(transcript, { exact: true }).last().waitFor({ timeout });
@@ -166,6 +256,17 @@ async function main() {
     }
     const context = await contextFor(browser, true);
     const page = await context.newPage();
+    if (env.RECORD_CLIP === 'voice-call') {
+      page.on('response', async response => {
+        try {
+          if (!response.url().endsWith('/v1/voice/tts') || !response.ok()) return;
+          const body = await response.body();
+          if (body.length) fs.writeFileSync(path.join(env.RECORD_SCRATCH, 'reply.wav'), body);
+        } catch {
+          // Playback still uses the response Playwright buffered.
+        }
+      });
+    }
     const video = page.video();
     try {
       const scenarios = {

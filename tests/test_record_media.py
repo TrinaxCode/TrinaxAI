@@ -37,9 +37,14 @@ def test_ffmpeg_arguments(tmp_path):
     assert mp4[mp4.index("-t") + 1] == "30"
     assert "faststart" in mp4 and "libx264" in mp4 and "yuv420p" in mp4
     assert "setpts=PTS/1.5" in mp4[mp4.index("-vf") + 1]
+    assert "-an" in mp4
     assert "libvpx-vp9" in ffmpeg_args(source, tmp_path / "demo.webm", 1)
     assert "libwebp_anim" in ffmpeg_args(source, tmp_path / "demo.webp", 1)
     assert "-frames:v" in ffmpeg_args(source, tmp_path / "demo.jpg", 1)
+    voiced = ffmpeg_args(source, tmp_path / "demo.mp4", 2.5, audio=tmp_path / "reply.wav")
+    assert "-an" not in voiced
+    assert "atempo=2,atempo=1.25" in voiced
+    assert str(tmp_path / "reply.wav") in voiced
 
 
 def test_manifest_merges_languages_and_clips(tmp_path):
@@ -59,5 +64,13 @@ def test_tape_generation(tmp_path):
     assert "Set Width 1280" in tape and "Set Height 720" in tape
     assert "Shift+Tab" in tape and 'Type "/"' in tape and 'Type "@"' in tape
     assert "Proyecto Faro" in tape
-    assert "trinaxai --lang es chat" in tape
+    assert "trinaxai --lang es agent" in tape
+    assert "Permitir una vez" in tape
+    research = build_tape("cli-research", "en", tmp_path / "raw.mp4")
+    assert "--depth 1" in research
+    assert "Saved session: recording" in research
+    assert "Wait+Line" not in research
+    agent = build_tape("cli-agent", "en", tmp_path / "raw.mp4")
+    assert "overwrote checklist" in agent
+    assert "Wait+Line" not in agent
     assert "trinaxai --lang en doctor" in build_tape("cli-doctor", "en", tmp_path / "raw.mp4")

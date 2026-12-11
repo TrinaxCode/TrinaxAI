@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from urllib.error import URLError
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -52,8 +52,8 @@ CLIPS = {
         "Lee field-guide.md; luego usa run_command con exactamente: wc -l field-guide.md. Indica el total de líneas.",
     ),
     "agent-web": clip(
-        "Use web_search to find the official Python documentation. Summarize one result.",
-        "Usa web_search para buscar la documentación oficial de Python. Resume un resultado.",
+        "Use web_search to find the official Python documentation. Summarize one result and include its URL.",
+        "Usa web_search para buscar la documentación oficial de Python. Resume un resultado e incluye su URL.",
     ),
     "pair": clip(),
     "voice-call": clip(
@@ -61,13 +61,13 @@ CLIPS = {
         "¿Qué es un faro? Responde en una frase corta.",
     ),
     "tui": clip(
-        "Summarize Project Lighthouse in one sentence using the attached file.",
-        "Resume el Proyecto Faro en una frase usando el archivo adjunto.",
+        "Use run_command with exactly: wc -l field-guide.md. Do not call read_file. Then summarize Project Lighthouse in one sentence.",
+        "Usa run_command con exactamente: wc -l field-guide.md. No llames a read_file. Luego resume el Proyecto Faro en una frase.",
         terminal=True,
     ),
     "cli-research": clip(
-        "How do coastal lighthouses use distinctive flash patterns?",
-        "¿Cómo usan los faros costeros patrones de destellos distintivos?",
+        "Where are the Project Lighthouse field kits stored?",
+        "¿Dónde se guardan los kits de campo del Proyecto Faro?",
         terminal=True,
     ),
     "cli-agent": clip(
@@ -78,9 +78,24 @@ CLIPS = {
     "cli-doctor": clip(terminal=True),
 }
 
+FETCH_PROMPTS = {
+    "en": "Use web_fetch to read exactly https://example.com and summarize the page in one sentence.",
+    "es": "Usa web_fetch para leer exactamente https://example.com y resume la página en una frase.",
+}
+PYTHON_FETCH_PROMPTS = {
+    "en": "Use web_fetch to read exactly https://docs.python.org/3/ and summarize the page in one sentence.",
+    "es": "Usa web_fetch para leer exactamente https://docs.python.org/3/ y resume la página en una frase.",
+}
+_VOICE_SNAPSHOT: Path | None = None
+
 
 class Skip(RuntimeError):
     """A scenario prerequisite is missing."""
+
+
+def vhs_double(value: str) -> str:
+    """Quote one VHS double-quoted token."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def build_tape(name: str, lang: str, output: Path) -> str:
@@ -89,16 +104,29 @@ def build_tape(name: str, lang: str, output: Path) -> str:
     prompt = CLIPS[name].prompts[lang]
     template = (HERE / "tapes" / f"{name}.tape").read_text()
     # VHS string tokens support backticks; our static prompts contain none.
+    research = f"trinaxai --lang {lang} research --depth 1 --no-thinking --session recording {shlex.quote(prompt)}"
     fields = {
         "output": f'Output "{output}"',
         "lang": lang,
         "prompt": f"`{prompt}`",
         "argument": f"`{shlex.quote(prompt)}`",
+        "command": vhs_double(research),
     }
     return fields["output"] + "\n" + (HERE / "tapes" / "theme.tape").read_text() + template.format(**fields)
 
 
-def ffmpeg_args(source: Path, target: Path, speed: float, quality: int = 0) -> list[str]:
+def atempo_chain(speed: float) -> str:
+    """Split a speed-up into atempo factors that stay inside 0.5–2.0."""
+    remaining = max(speed, 0.5)
+    factors: list[float] = []
+    while remaining > 2:
+        factors.append(2.0)
+        remaining /= 2
+    factors.append(remaining)
+    return ",".join(f"atempo={factor:.6g}" for factor in factors)
+
+
+def ffmpeg_args(source: Path, target: Path, speed: float, quality: int = 0, audio: Path | None = None) -> list[str]:
     ext = target.suffix
     filters = f"setpts=PTS/{speed:.8g},scale=1280:720:flags=lanczos,fps=24"
     options = {
@@ -133,6 +161,13 @@ def ffmpeg_args(source: Path, target: Path, speed: float, quality: int = 0) -> l
     }
     if ext == ".webp":
         filters += ",scale=960:-2,fps=12"
+    inputs = ["-i", str(source)]
+    audio_args = ["-an"]
+    if audio is not None and ext in {".mp4", ".webm"}:
+        codec = "aac" if ext == ".mp4" else "libopus"
+        bitrate = "96k" if ext == ".mp4" else "64k"
+        inputs = ["-i", str(source), "-i", str(audio)]
+        audio_args = ["-filter:a", atempo_chain(speed), "-c:a", codec, "-b:a", bitrate, "-shortest"]
     return [
         "ffmpeg",
         "-nostdin",
@@ -140,9 +175,8 @@ def ffmpeg_args(source: Path, target: Path, speed: float, quality: int = 0) -> l
         "-loglevel",
         "error",
         "-y",
-        "-i",
-        str(source),
-        "-an",
+        *inputs,
+        *audio_args,
         "-vf",
         filters,
         "-t",
@@ -237,7 +271,12 @@ def pillow_webp(source: Path, target: Path, frames: Path, speed: float, quality:
 
 
 def shorten_freezes(source: Path, scratch: Path) -> Path:
-    """Keep the first 1.25 seconds of each long, visually static pause."""
+    """Keep the start and the end of each long, visually static pause.
+
+    The head shows what the pause is waiting on. The tail shows how it resolved,
+    which a small text change (an approved edit, a cited answer) often does not
+    split into its own freeze.
+    """
     probe = run(
         ["ffmpeg", "-nostdin", "-i", str(source), "-vf", "freezedetect=n=-40dB:d=3", "-an", "-f", "null", "-"],
         capture_output=True,
@@ -253,7 +292,11 @@ def shorten_freezes(source: Path, scratch: Path) -> Path:
             start = float(value)
         elif start is not None:
             end = float(value)
-            keep.append((cursor, min(end, start + 1.25)))
+            head_end = min(end, start + 1.25)
+            keep.append((cursor, head_end))
+            tail_start = max(head_end, end - 1.25)
+            if tail_start > head_end:
+                keep.append((tail_start, end))
             cursor = end
             start = None
     if not keep:
@@ -288,10 +331,23 @@ def shorten_freezes(source: Path, scratch: Path) -> Path:
     return trimmed
 
 
-def encode(source: Path, scratch: Path, name: str, lang: str, out: Path) -> dict:
+def codec_available(name: str) -> bool:
+    result = run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True)
+    return re.search(rf"\b{re.escape(name)}\b", result.stdout) is not None
+
+
+def encode(source: Path, scratch: Path, name: str, lang: str, out: Path, audio: Path | None = None) -> dict:
     native_webp = webp_encoder()
     source = shorten_freezes(source, scratch)
     speed = max(1, duration(source) / 29.5)
+    reply = audio if audio is not None and audio.is_file() and audio.stat().st_size > 44 else None
+    voiced = {".mp4": False, ".webm": False}
+    if reply is not None:
+        voiced[".mp4"] = codec_available("aac")
+        voiced[".webm"] = codec_available("libopus")
+        missing = [ext for ext, ready in voiced.items() if not ready]
+        if missing:
+            print(f"  reply audio skipped for {', '.join(missing)}: encoder missing", flush=True)
     rendered = {}
     for kind, suffix in OUTPUTS.items():
         target = scratch / f"{name}{suffix}"
@@ -320,7 +376,8 @@ def encode(source: Path, scratch: Path, name: str, lang: str, out: Path) -> dict
             if kind == "webp" and not native_webp:
                 pillow_webp(encoder_source, target, scratch / "webp-frames", speed, quality)
             else:
-                run(ffmpeg_args(encoder_source, target, speed, quality))
+                clip_audio = reply if voiced.get(target.suffix) else None
+                run(ffmpeg_args(encoder_source, target, speed, quality, clip_audio))
             if target.stat().st_size <= LIMITS.get(kind, float("inf")):
                 break
         else:
@@ -495,22 +552,218 @@ def require_models(*models: str) -> None:
         raise Skip(f"local Ollama is missing: {', '.join(sorted(missing))}")
 
 
+def warm_ollama() -> None:
+    """Load the chat model before a clip. A failure only leaves the first turn cold."""
+    payload = json.dumps(
+        {
+            "model": MODEL,
+            "messages": [{"role": "user", "content": "ping"}],
+            "stream": False,
+            "think": False,
+            "keep_alive": "30m",
+            "options": {"num_ctx": 8192, "temperature": 0, "num_predict": 1},
+        }
+    ).encode()
+    request = Request(
+        f"{OLLAMA}/api/chat",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with HTTP.open(request, timeout=180) as response:
+            response.read()
+    except (URLError, TimeoutError, OSError):
+        return
+
+
+def duckduckgo_available() -> bool:
+    """Probe the default search host twice. Uses the system proxy, not the loopback opener."""
+    request = Request(
+        "https://html.duckduckgo.com/html/?q=official+Python+documentation",
+        headers={
+            "Accept": "text/html",
+            "User-Agent": "Mozilla/5.0 (compatible; TrinaxAI/1.0; local web search)",
+        },
+    )
+    for attempt in (1, 2):
+        try:
+            with urlopen(request, timeout=20) as response:
+                body = response.read(200_000).decode("utf-8", "replace").lower()
+                status = getattr(response, "status", 200)
+        except (URLError, TimeoutError, OSError):
+            status, body = 0, ""
+        if status == 200 and "anomaly.js" not in body and "bots use duckduckgo" not in body:
+            return True
+        if attempt == 1:
+            time.sleep(2)
+    return False
+
+
+def configure_agent_web(env: dict[str, str], lang: str, prompt: str) -> str:
+    forced_fetch = os.environ.get("RECORD_WEB") == "0"
+    blocked = not forced_fetch and not duckduckgo_available()
+    mode = "fetch" if forced_fetch or blocked else "search"
+    if forced_fetch:
+        print("agent-web: RECORD_WEB=0, recording web_fetch of https://example.com", flush=True)
+    elif blocked:
+        print("agent-web: DuckDuckGo blocked after 2 probes; recording web_fetch of https://example.com", flush=True)
+    else:
+        print("agent-web: DuckDuckGo probe succeeded; recording web_search", flush=True)
+    env.update(
+        TRINAXAI_AGENT_NETWORK="ask",
+        TRINAXAI_WEB_SEARCH_PROVIDER="duckduckgo",
+        RECORD_WEB_MODE=mode,
+        RECORD_FETCH_PROMPT=FETCH_PROMPTS[lang],
+        RECORD_PYTHON_FETCH=PYTHON_FETCH_PROMPTS[lang],
+    )
+    return FETCH_PROMPTS[lang] if mode == "fetch" else prompt
+
+
+def prepare_voice(scratch: Path, env: dict[str, str], lang: str, prompt: str) -> None:
+    global _VOICE_SNAPSHOT
+    if not shutil.which("say"):
+        raise Skip("macOS say is required for the fake microphone")
+    override = os.environ.get("RECORD_STT_MODEL", "").strip()
+    if override:
+        source = Path(override)
+        if not source.is_dir():
+            raise Skip("RECORD_STT_MODEL is not a directory")
+        model_copy = scratch / "stt-model"
+        shutil.copytree(source.resolve(), model_copy)
+        env.update(TRINAXAI_VOICE_STT_BACKEND="faster-whisper", TRINAXAI_VOICE_STT_MODEL=str(model_copy))
+    elif _VOICE_SNAPSHOT is not None and _VOICE_SNAPSHOT.is_dir():
+        print(f"voice: reusing mlx snapshot {_VOICE_SNAPSHOT}", flush=True)
+        env.update(TRINAXAI_VOICE_STT_BACKEND="auto", TRINAXAI_VOICE_MLX_MODEL=str(_VOICE_SNAPSHOT))
+    else:
+        import importlib
+
+        try:
+            importlib.import_module("mlx_whisper")
+            from huggingface_hub import snapshot_download
+        except ImportError as exc:
+            raise Skip("mlx-whisper is not installed and RECORD_STT_MODEL is unset") from exc
+        cache = scratch / "whisper-download"
+        cache.mkdir()
+        print(
+            "voice: the isolated install cannot see a user Hugging Face cache; "
+            "downloading mlx-community/whisper-small-mlx into scratch",
+            flush=True,
+        )
+        saved_offline = env.pop("HF_HUB_OFFLINE", None)
+        try:
+            snapshot = Path(snapshot_download(repo_id="mlx-community/whisper-small-mlx", cache_dir=str(cache)))
+        except Exception as exc:
+            raise Skip(f"could not download mlx-community/whisper-small-mlx: {exc}") from exc
+        finally:
+            if saved_offline is not None:
+                env["HF_HUB_OFFLINE"] = saved_offline
+        if not snapshot.is_dir():
+            raise Skip(f"mlx snapshot is not a directory: {snapshot}")
+        _VOICE_SNAPSHOT = snapshot
+        print(f"voice: mlx snapshot {snapshot}", flush=True)
+        env.update(TRINAXAI_VOICE_STT_BACKEND="auto", TRINAXAI_VOICE_MLX_MODEL=str(snapshot))
+    speech, mic = scratch / "speech.wav", scratch / "mic.wav"
+    # Leading and trailing silence lets the voice-activity detector segment the looping sample.
+    run(
+        [
+            "say",
+            "-o",
+            str(speech),
+            "--data-format=LEI16@16000",
+            "-v",
+            "Monica" if lang == "es" else "Samantha",
+            prompt,
+        ],
+        env=env,
+    )
+    run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-i",
+            str(speech),
+            "-af",
+            "adelay=1000,apad=pad_dur=4",
+            "-ac",
+            "1",
+            str(mic),
+        ],
+        env=env,
+    )
+    env["RECORD_MIC"] = str(mic)
+
+
+def warm_stt(api: str, wav: Path, lang: str) -> None:
+    boundary = "----trinaxairecord"
+    head = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="lang"\r\n\r\n{lang}\r\n'
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="mic.wav"\r\n'
+        "Content-Type: audio/wav\r\n\r\n"
+    ).encode()
+    request = Request(
+        f"{api}/v1/voice/stt",
+        data=head + wav.read_bytes() + f"\r\n--{boundary}--\r\n".encode(),
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    print("voice: warming speech recognition", flush=True)
+    try:
+        with HTTP.open(request, timeout=300) as response:
+            payload = json.load(response)
+    except URLError as exc:
+        detail = b""
+        read = getattr(exc, "read", None)
+        if callable(read):
+            detail = read()
+        raise RuntimeError(f"STT warmup failed: {exc} {detail[:300]!r}") from exc
+    text = str(payload.get("text") or "").strip()
+    print(f"voice: warmup transcript: {text}", flush=True)
+    if not text:
+        raise RuntimeError("STT warmup returned an empty transcript")
+
+
+def assistant_saved(env: dict[str, str]) -> bool:
+    session = Path(env["XDG_DATA_HOME"]) / "trinaxai/sessions/recording.jsonl"
+    if not session.is_file():
+        return False
+    for line in session.read_text().splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if row.get("role") == "assistant" and row.get("content"):
+            return True
+    return False
+
+
+def record_terminal(name: str, lang: str, scratch: Path, demo: Path, env: dict[str, str]) -> Path:
+    raw = scratch / "terminal.mp4"
+    tape = scratch / f"{name}.tape"
+    tape.write_text(build_tape(name, lang, raw))
+    timeout = {"tui": 600, "cli-research": 600, "cli-agent": 600}.get(name, 180)
+    attempts = 2 if name == "tui" else 1
+    for attempt in range(attempts):
+        run(["vhs", str(tape)], cwd=demo, env=env, timeout=timeout)
+        if name == "cli-agent" and "pending inspection" in (demo / "checklist.txt").read_text():
+            raise RuntimeError("Agent did not edit the demo checklist")
+        if name not in {"tui", "cli-research"} or assistant_saved(env):
+            return raw
+        if attempt + 1 == attempts:
+            raise RuntimeError("The terminal scenario did not persist an assistant reply")
+        print("  tui produced no assistant reply; retrying once", flush=True)
+    raise RuntimeError("The terminal scenario did not persist an assistant reply")
+
+
 def capture(name: str, lang: str, scratch: Path) -> Path:
     scenario = CLIPS[name]
     required = ["ffmpeg", "ffprobe", *(["vhs"] if scenario.terminal else ["node", "npm"])]
     if missing := [cmd for cmd in required if shutil.which(cmd) is None]:
         raise Skip(f"missing executable(s): {', '.join(missing)}")
     webp_encoder()
-    if name == "agent-web" and os.environ.get("TRINAXAI_RECORD_WEB") != "1":
-        raise Skip("external search disabled; opt in with TRINAXAI_RECORD_WEB=1")
-    if name == "voice-call" and not shutil.which("say"):
-        raise Skip("macOS say is required for the fake microphone")
-    stt_model = None
-    if name == "voice-call":
-        model_path = os.environ.get("TRINAXAI_RECORD_STT_MODEL")
-        if not model_path or not Path(model_path).is_dir():
-            raise Skip("set TRINAXAI_RECORD_STT_MODEL to a downloaded faster-whisper model directory")
-        stt_model = Path(model_path).resolve()
     if name not in {"pair", "cli-doctor", "index"}:
         require_models(MODEL, *([EMBED] if name == "chat-rag" else []))
     if name == "index":
@@ -519,42 +772,14 @@ def capture(name: str, lang: str, scratch: Path) -> Path:
     prompt = scenario.prompts[lang]
     env.update(RECORD_CLIP=name, RECORD_PROMPT=prompt, RECORD_SCRATCH=str(scratch))
     if name == "agent-web":
-        env.update(TRINAXAI_AGENT_NETWORK="ask", TRINAXAI_WEB_SEARCH_PROVIDER="duckduckgo")
-    if stt_model is not None:
-        model_copy = scratch / "stt-model"
-        shutil.copytree(stt_model, model_copy)
-        env.update(TRINAXAI_VOICE_STT_BACKEND="faster-whisper", TRINAXAI_VOICE_STT_MODEL=str(model_copy))
-        # Leading/trailing silence lets the app's voice activity detector segment the looping sample.
-        speech, mic = scratch / "speech.wav", scratch / "mic.wav"
-        run(
-            [
-                "say",
-                "-o",
-                str(speech),
-                "--data-format=LEI16@16000",
-                "-v",
-                "Monica" if lang == "es" else "Samantha",
-                prompt,
-            ],
-            env=env,
-        )
-        run(
-            [
-                "ffmpeg",
-                "-nostdin",
-                "-loglevel",
-                "error",
-                "-i",
-                str(speech),
-                "-af",
-                "adelay=1000,apad=pad_dur=4",
-                "-ac",
-                "1",
-                str(mic),
-            ],
-            env=env,
-        )
-        env["RECORD_MIC"] = str(mic)
+        env["RECORD_PROMPT"] = configure_agent_web(env, lang, prompt)
+    if name == "voice-call":
+        prepare_voice(scratch, env, lang, prompt)
+    if name == "tui":
+        # A sibling named with the literal "@" token. Tab still prefers field-guide.md.
+        # If the model reads the token as a path, the read succeeds and does not emit
+        # the degraded marker that Textual treats as markup.
+        (demo / "@field-guide.md").write_text((demo / "field-guide.md").read_text())
     with ExitStack() as stack:
         api = env["RECORD_API"]
         stack.enter_context(
@@ -575,21 +800,19 @@ def capture(name: str, lang: str, scratch: Path) -> Path:
                 scratch / "backend.log",
             )
         )
+        if name not in {"pair", "cli-doctor", "index"}:
+            warm_ollama()
+        if name == "voice-call":
+            warm_stt(api, Path(env["RECORD_MIC"]), lang)
+        if name == "cli-research":
+            run(
+                [sys.executable, "-m", "trinaxai_cli", "--lang", lang, "index", str(demo)],
+                cwd=demo,
+                env=env,
+                timeout=600,
+            )
         if scenario.terminal:
-            raw = scratch / "terminal.mp4"
-            tape = scratch / f"{name}.tape"
-            tape.write_text(build_tape(name, lang, raw))
-            run(["vhs", str(tape)], cwd=demo, env=env)
-            if name == "cli-agent" and "pending inspection" in (demo / "checklist.txt").read_text():
-                raise RuntimeError("Agent did not edit the demo checklist")
-            if name in {"tui", "cli-research"}:
-                session = Path(env["XDG_DATA_HOME"]) / "trinaxai/sessions/recording.jsonl"
-                if not session.exists() or not any(
-                    row.get("role") == "assistant" and row.get("content")
-                    for row in map(json.loads, session.read_text().splitlines())
-                ):
-                    raise RuntimeError("The terminal scenario did not persist an assistant reply")
-            return raw
+            return record_terminal(name, lang, scratch, demo, env)
         pwa = root / "chat-pwa"
         with (scratch / "pwa-build.log").open("w") as log:
             run(
@@ -605,10 +828,14 @@ def capture(name: str, lang: str, scratch: Path) -> Path:
         shutil.copyfile(HERE / "browser.cjs", runner)
         env["RECORD_PLAYWRIGHT"] = str(pwa / "node_modules" / "playwright")
         raw = scratch / "browser.webm"
-        result = subprocess.run(["node", str(runner)], cwd=pwa, env=env, timeout=300)
+        browser_timeout = {"agent-web": 900, "voice-call": 600}.get(name, 300)
+        result = subprocess.run(["node", str(runner)], cwd=pwa, env=env, timeout=browser_timeout)
         if result.returncode == 77:
             raise Skip("scenario prerequisite unavailable (see browser diagnostic)")
         result.check_returncode()
+        note = scratch / "web-result.txt"
+        if note.is_file():
+            print(note.read_text().strip(), flush=True)
         return raw
 
 
@@ -627,7 +854,13 @@ def main(argv: list[str] | None = None) -> int:
             scratch = scratch_dir()
             print(f"{name} ({args.lang}) — scratch: {scratch}", flush=True)
             raw = capture(name, args.lang, scratch)
-            write_manifest(args.out, name, args.lang, encode(raw, scratch, name, args.lang, args.out))
+            reply = scratch / "reply.wav"
+            write_manifest(
+                args.out,
+                name,
+                args.lang,
+                encode(raw, scratch, name, args.lang, args.out, reply if reply.is_file() else None),
+            )
         except Skip as exc:
             print(f"SKIP {name}: {exc}", flush=True)
             skipped.append(name)
