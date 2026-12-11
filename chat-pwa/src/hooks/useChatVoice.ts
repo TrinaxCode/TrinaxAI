@@ -375,7 +375,7 @@ export function useChatVoice({
     releaseWakeLock();
     stopTtsPump();
     try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis?.cancel();
     } catch { /* ignore */ }
     stopBackendSpeech();
     releaseBackendAudio();
@@ -397,7 +397,7 @@ export function useChatVoice({
   const stopSpeak = useCallback(() => {
     ttsCancellingRef.current = true;
     ttsRunRef.current += 1;
-    if (ttsSupported) window.speechSynthesis.cancel();
+    if (ttsSupported) window.speechSynthesis?.cancel();
     stopTtsPump();
     stopBackendSpeech();
     clearTtsState();
@@ -513,7 +513,7 @@ export function useChatVoice({
       utterance.rate = 1.2;
       window.speechSynthesis.speak(utterance);
       window.setTimeout(() => {
-        if (!ttsSpeakingRef.current) window.speechSynthesis.cancel();
+        if (!ttsSpeakingRef.current) window.speechSynthesis?.cancel();
         window.speechSynthesis.resume();
       }, 120);
     } catch {
@@ -533,7 +533,7 @@ export function useChatVoice({
     ttsCancellingRef.current = false;
     const runId = ++ttsRunRef.current;
     const clean = cleanSpeechText(text);
-    if (ttsSupported) window.speechSynthesis.cancel();
+    if (ttsSupported) window.speechSynthesis?.cancel();
     stopBackendSpeech();
     if (ttsSupported) window.speechSynthesis.resume();
     ttsActiveKeyRef.current = key ?? null;
@@ -583,7 +583,7 @@ export function useChatVoice({
       if (index === parts.length - 1) utterance.onend = finish;
       utterance.onerror = () => {
         if (completed || runId !== ttsRunRef.current) return;
-        window.speechSynthesis.cancel();
+        window.speechSynthesis?.cancel();
         if (!ttsCancellingRef.current) showVoiceToast(t('ttsUnavailable'));
         finish();
       };
@@ -591,7 +591,7 @@ export function useChatVoice({
         window.speechSynthesis.speak(utterance);
       } catch {
         if (completed || runId !== ttsRunRef.current) return;
-        window.speechSynthesis.cancel();
+        window.speechSynthesis?.cancel();
         if (!ttsCancellingRef.current) showVoiceToast(t('ttsUnavailable'));
         finish();
       }
@@ -601,7 +601,7 @@ export function useChatVoice({
   const speakWithFallback = useCallback((text: string, onDone?: () => void) => {
     ttsRunRef.current += 1;
     ttsCancellingRef.current = true;
-    if (ttsSupported) window.speechSynthesis.cancel();
+    if (ttsSupported) window.speechSynthesis?.cancel();
     stopTtsPump();
     stopBackendSpeech();
     ttsCancellingRef.current = false;
