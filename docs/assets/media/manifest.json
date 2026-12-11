@@ -1,0 +1,67 @@
+{
+  "agent-approval": {
+    "en": {
+      "duration": 14.333008,
+      "files": {
+        "mp4": "en/agent-approval.mp4",
+        "poster": "en/agent-approval.poster.jpg",
+        "webm": "en/agent-approval.webm",
+        "webp": "en/agent-approval.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    }
+  },
+  "chat-rag": {
+    "en": {
+      "duration": 10.125,
+      "files": {
+        "mp4": "en/chat-rag.mp4",
+        "poster": "en/chat-rag.poster.jpg",
+        "webm": "en/chat-rag.webm",
+        "webp": "en/chat-rag.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    }
+  },
+  "cli-doctor": {
+    "en": {
+      "duration": 2.541667,
+      "files": {
+        "mp4": "en/cli-doctor.mp4",
+        "poster": "en/cli-doctor.poster.jpg",
+        "webm": "en/cli-doctor.webm",
+        "webp": "en/cli-doctor.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    }
+  },
+  "index": {
+    "en": {
+      "duration": 8.083008,
+      "files": {
+        "mp4": "en/index.mp4",
+        "poster": "en/index.poster.jpg",
+        "webm": "en/index.webm",
+        "webp": "en/index.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    }
+  },
+  "pair": {
+    "en": {
+      "duration": 4.208333,
+      "files": {
+        "mp4": "en/pair.mp4",
+        "poster": "en/pair.poster.jpg",
+        "webm": "en/pair.webm",
+        "webp": "en/pair.webp"
+      },
+      "recorded_date": "2026-12-11",
+      "version": "1.5.2"
+    }
+  }
+}
