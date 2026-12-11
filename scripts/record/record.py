@@ -112,7 +112,11 @@ def build_tape(name: str, lang: str, output: Path) -> str:
         "argument": f"`{shlex.quote(prompt)}`",
         "command": vhs_double(research),
     }
-    return fields["output"] + "\n" + (HERE / "tapes" / "theme.tape").read_text() + template.format(**fields)
+    theme = (HERE / "tapes" / "theme.tape").read_text()
+    if name == "tui":
+        # The full-screen interface has fewer columns to fill, so a larger font keeps it legible when scaled down.
+        theme = theme.replace("Set FontSize 20", "Set FontSize 26")
+    return fields["output"] + "\n" + theme + template.format(**fields)
 
 
 def atempo_chain(speed: float) -> str:
@@ -418,7 +422,8 @@ def local_port() -> int:
 def installation(scratch: Path, terminal: bool, lang: str) -> tuple[Path, Path, dict[str, str]]:
     home = scratch / "home"
     root = scratch / "app-source"
-    demo = scratch / "Lighthouse"
+    # Under HOME, so the terminal interface shows it as ~/Lighthouse instead of a temporary path.
+    demo = home / "Lighthouse"
     node_modules = ROOT / "chat-pwa" / "node_modules"
     for folder in (home, root, demo, scratch / "storage", scratch / "bin", scratch / "tmp"):
         folder.mkdir()

@@ -156,6 +156,15 @@ class TrinaxTUIApp(App[int]):
             return Path(getattr(self.engine, "workspace_root", ".")).expanduser().resolve()
         return Path(self.chat_state.workspace or ".").expanduser().resolve()
 
+    def _workspace_label(self) -> str:
+        """The workspace as the header shows it: under the home folder it starts with ``~``."""
+        path = self._workspace_path()
+        try:
+            relative = path.relative_to(Path.home().resolve())
+        except ValueError:
+            return str(path)
+        return "~" if relative == Path(".") else f"~/{relative.as_posix()}"
+
     def _current_model(self) -> str:
         if self.kind == "agent" and self.engine is not None:
             return str(getattr(self.engine, "model", "auto") or "auto")
@@ -181,7 +190,7 @@ class TrinaxTUIApp(App[int]):
         yield HeaderBar(
             model=self._current_model(),
             profile=self._current_profile(),
-            workspace=str(self._workspace_path()),
+            workspace=self._workspace_label(),
             mode=self._current_mode_badge(),
             language=self.language,
             no_color=self.no_color,
@@ -213,7 +222,7 @@ class TrinaxTUIApp(App[int]):
         self.query_one("#header-bar", HeaderBar).update_state(
             model=self._current_model(),
             profile=self._current_profile(),
-            workspace=str(self._workspace_path()),
+            workspace=self._workspace_label(),
             mode=self._current_mode_badge(),
         )
         self.query_one("#status-bar", StatusBar).update_metrics(

@@ -629,3 +629,18 @@ def test_tui_cancel_aborts_running_turn_and_double_ctrl_c_quits(tmp_path: Path) 
                 assert app.return_code == 0
 
     asyncio.run(scenario())
+
+
+def test_header_shows_a_home_workspace_with_a_tilde(tmp_path, monkeypatch) -> None:
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from trinaxai_cli.tui.app import TrinaxTUIApp
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    project = tmp_path / "Lighthouse"
+    project.mkdir()
+    app = SimpleNamespace(_workspace_path=lambda: project.resolve())
+    assert TrinaxTUIApp._workspace_label(app) == "~/Lighthouse"
+    app = SimpleNamespace(_workspace_path=lambda: Path("/opt").resolve())
+    assert TrinaxTUIApp._workspace_label(app) == str(Path("/opt").resolve())

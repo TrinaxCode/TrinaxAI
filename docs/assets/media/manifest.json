@@ -193,7 +193,7 @@
   },
   "tui": {
     "en": {
-      "duration": 14.375,
+      "duration": 24.458333,
       "files": {
         "mp4": "en/tui.mp4",
         "poster": "en/tui.poster.jpg",
@@ -204,7 +204,7 @@
       "version": "1.5.2"
     },
     "es": {
-      "duration": 15.125,
+      "duration": 25.0,
       "files": {
         "mp4": "es/tui.mp4",
         "poster": "es/tui.poster.jpg",
