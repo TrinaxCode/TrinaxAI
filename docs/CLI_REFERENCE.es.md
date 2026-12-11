@@ -44,10 +44,10 @@ trinaxai --api-url https://localhost:3333 --ca-file /ruta/rootCA.pem ask "Estado
 ## Mapa de comandos
 
 ```bash
-trinaxai chat [--prompt TEXTO] [--file RUTA] [--engine MOTOR] [--collections IDS] [--thinking]
+trinaxai chat [--prompt TEXTO] [--file RUTA] [--engine MOTOR] [--collections IDS] [--thinking] [--classic]
 trinaxai ask [PREGUNTA ...] [--file RUTA] [--engine MOTOR] [--collections IDS] [--thinking]
 trinaxai agent [TAREA ...] [-p TEXTO] [--workspace RUTA] [--model NOMBRE] [--max-steps N]
-               [--permission-mode MODO] [--output-format text|json] [-c | -r SESIÓN] [--yolo]
+               [--permission-mode MODO] [--output-format text|json] [-c | -r SESIÓN] [--yolo] [--classic]
 trinaxai research TEXTO|--query TEXTO [--web] [--session NOMBRE] [--depth PROFUNDIDAD] [--collections IDS] [--thinking]
 trinaxai index [RUTA] [--collection ID] [--append]
 trinaxai browse list-collections
@@ -102,13 +102,30 @@ servidor MCP en esta versión; usa la API HTTP o los comandos de CLI compatibles
 
 ```bash
 trinaxai chat
+trinaxai chat --classic
 trinaxai chat --prompt "Resume este proyecto" --engine rag --collections default,docs --thinking
 trinaxai chat --file ./foto.png --prompt "Describe esta imagen"
 trinaxai ask --file ./manual.pdf "Resume este documento"
 trinaxai ask "Escribe una prueba para esta función" --engine ollama --no-thinking
+trinaxai agent
+trinaxai agent --classic
 trinaxai agent --workspace . --prompt "Corrige las pruebas"
 trinaxai research --query "Compara los módulos de seguridad" --session seguridad --depth 2 --collections default --thinking
 ```
+
+Cuando stdin y stdout son TTY y `TERM` no es `dumb`, los modos interactivos de `trinaxai chat` y `trinaxai agent` abren la TUI de pantalla completa con Textual (tema oscuro de TrinaxAI, respetando `NO_COLOR`). Pasa `--classic` para usar el REPL clásico basado en líneas; las ejecuciones sin TTY o con `--prompt` mantienen el comportamiento habitual.
+
+| Atajo TUI | Acción |
+|---|---|
+| `Enter` / `Shift+Enter` (`Ctrl+J`) | Enviar mensaje / insertar nueva línea |
+| `Arriba` / `Abajo` | Navegar el historial de entrada |
+| `Shift+Tab` | Cambiar el modo de permisos (`default` → `accept-edits` → `plan`) |
+| `/` | Abrir la paleta filtrable de comandos slash |
+| `@` | Autocompletar archivos del workspace (respetando `.gitignore`) |
+| `Ctrl+R` | Retomar una sesión guardada |
+| `Ctrl+L` | Limpiar el historial y la conversación |
+| `Esc` / `Ctrl+C` | Cancelar el turno activo (`Ctrl+C` dos veces en reposo sale) |
+| `F1` / `?` | Mostrar la ayuda de atajos y comandos |
 
 En el chat automático, TrinaxAI enruta cada turno por capacidad: las consultas públicas directas van a búsqueda web, las preguntas sobre tus propios proyectos o archivos van a RAG y las solicitudes complejas con varias fuentes van a investigación profunda. La ejecución con Agent es explícita: usa `/agent` (o `trinaxai agent`) antes de pedirle que escriba archivos. Usa `/chat`, `/web`, `/research`, `/rag` o `/agent` para fijar un modo.
 

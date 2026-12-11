@@ -935,6 +935,11 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
                 return 1
             return 0
 
+        from trinaxai_cli.tui import run_chat_tui, should_use_tui
+
+        if should_use_tui(args):
+            return run_chat_tui(args, client, ui, config, state, session, session_name, messages)
+
         _welcome(ui, session_name, state)
         try:
             # Quick web lookups reason only when the user chose it; the configured default is on.

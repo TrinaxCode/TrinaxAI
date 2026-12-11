@@ -418,6 +418,13 @@ def run(args: Any, client: Any, ui: Any, config: Any) -> int:
     with Session(session_name) as session:
         if task:
             return _run_one_shot(engine, ui, messages, task, session, session_name, args)
+        from trinaxai_cli.tui import run_agent_tui, should_use_tui
+
+        if should_use_tui(args):
+            return run_agent_tui(
+                args, client, ui, config, engine, session, session_name, messages, resumed=bool(resumed_name)
+            )
+
         from trinaxai_cli.commands.agent_repl import run_repl
 
         return run_repl(args, client, ui, config, engine, session, session_name, messages, resumed=bool(resumed_name))

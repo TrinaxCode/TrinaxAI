@@ -44,10 +44,10 @@ trinaxai --api-url https://localhost:3333 --ca-file /path/to/rootCA.pem ask "Sho
 ## Command map
 
 ```bash
-trinaxai chat [--prompt TEXT] [--file PATH] [--engine ENGINE] [--collections IDS] [--thinking]
+trinaxai chat [--prompt TEXT] [--file PATH] [--engine ENGINE] [--collections IDS] [--thinking] [--classic]
 trinaxai ask [PROMPT ...] [--file PATH] [--engine ENGINE] [--collections IDS] [--thinking]
 trinaxai agent [TASK ...] [-p TEXT] [--workspace PATH] [--model NAME] [--max-steps N]
-               [--permission-mode MODE] [--output-format text|json] [-c | -r SESSION] [--yolo]
+               [--permission-mode MODE] [--output-format text|json] [-c | -r SESSION] [--yolo] [--classic]
 trinaxai research TEXT|--query TEXT [--web] [--session NAME] [--depth DEPTH] [--collections IDS] [--thinking]
 trinaxai index [PATH] [--collection ID] [--append]
 trinaxai browse list-collections
@@ -102,13 +102,30 @@ or the supported CLI commands instead.
 
 ```bash
 trinaxai chat
+trinaxai chat --classic
 trinaxai chat --prompt "Summarize this project" --engine rag --collections default,docs --thinking
 trinaxai chat --file ./photo.png --prompt "Describe this image"
 trinaxai ask --file ./manual.pdf "Summarize this document"
 trinaxai ask "Write a test for this function" --engine ollama --no-thinking
+trinaxai agent
+trinaxai agent --classic
 trinaxai agent --workspace . --prompt "Fix the tests"
 trinaxai research --query "Compare the security modules" --session security --depth 2 --collections default --thinking
 ```
+
+When stdin and stdout are TTYs and `TERM` is not `dumb`, interactive `trinaxai chat` and `trinaxai agent` open the full-screen Textual TUI (dark TrinaxAI theme, respecting `NO_COLOR`). Pass `--classic` to use the line-based REPL instead; non-TTY invocations and `--prompt` / one-shot runs stay non-interactive.
+
+| TUI shortcut | Action |
+|---|---|
+| `Enter` / `Shift+Enter` (`Ctrl+J`) | Send message / insert newline |
+| `Up` / `Down` | Navigate input history |
+| `Shift+Tab` | Cycle permission mode (`default` → `accept-edits` → `plan`) |
+| `/` | Open filterable slash command palette |
+| `@` | Fuzzy workspace file completion (`.gitignore`-aware) |
+| `Ctrl+R` | Resume a saved session |
+| `Ctrl+L` | Clear transcript and history |
+| `Esc` / `Ctrl+C` | Cancel the running turn (`Ctrl+C` twice when idle quits) |
+| `F1` / `?` | Open keyboard and command help |
 
 In automatic chat mode, TrinaxAI routes each turn by capability: direct public lookups go to web search, questions about your own projects or files go to RAG, and complex multi-source requests go to deep research. Agent execution is explicit: use `/agent` (or `trinaxai agent`) before asking it to write files. Use `/chat`, `/web`, `/research`, `/rag`, or `/agent` when you want to pin a mode.
 

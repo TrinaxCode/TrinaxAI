@@ -107,6 +107,11 @@ def _build_parser(language: str | None = None) -> argparse.ArgumentParser:
         help="Chat engine. General uses Ollama without indexed-document context.",
     )
     chat_p.add_argument("--workspace", help="Agent workspace root for /agent turns (default: current dir).")
+    chat_p.add_argument(
+        "--classic",
+        action="store_true",
+        help="Use the classic line-based REPL instead of the full-screen TUI.",
+    )
     chat_thinking = chat_p.add_mutually_exclusive_group()
     chat_thinking.add_argument(
         "--thinking", dest="thinking", action="store_true", help="Allow efficient reasoning on demanding turns."
@@ -168,6 +173,11 @@ def _build_parser(language: str | None = None) -> argparse.ArgumentParser:
         help="Resume the most recent agent session.",
     )
     agent_p.add_argument("-r", "--resume", metavar="SESSION", help="Resume a named agent session.")
+    agent_p.add_argument(
+        "--classic",
+        action="store_true",
+        help="Use the classic line-based REPL instead of the full-screen TUI.",
+    )
 
     idx_p = sub.add_parser("index", help="Index a folder into the local RAG store.")
     idx_p.add_argument("path", nargs="?", help="Folder to index, for example: trinaxai index .")

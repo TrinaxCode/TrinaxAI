@@ -419,6 +419,97 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "   ⏭️  {count} files skipped by size (above the configured limit for their file type)",
         "   ⏭️  {count} archivos omitidos por tamaño (sobre el límite configurado para su tipo de archivo)",
     ),
+    # ── Full-screen Textual TUI ──
+    "tui_assistant": ("TrinaxAI", "TrinaxAI"),
+    "tui_profile_chat": ("chat", "chat"),
+    "tui_profile_agent": ("agent", "agente"),
+    "tui_mode_default": ("default", "default"),
+    "tui_mode_accept_edits": ("accept-edits", "aceptar-ediciones"),
+    "tui_mode_plan": ("plan", "plan"),
+    "tui_mode_yolo": ("YOLO", "YOLO"),
+    "tui_mode_auto": ("auto", "auto"),
+    "tui_composer_placeholder": (
+        "Ask TrinaxAI… (/ commands · @ files · Shift+Enter newline · Enter send)",
+        "Pregunta a TrinaxAI… (/ comandos · @ archivos · Shift+Enter nueva línea · Enter enviar)",
+    ),
+    "tui_status_ready": ("ready", "listo"),
+    "tui_status_streaming": ("streaming…", "generando…"),
+    "tui_status_running": ("working…", "trabajando…"),
+    "tui_status_cancelled": ("cancelled", "cancelado"),
+    "tui_status_hints": (
+        "Shift+Tab mode · / cmds · @ files · Ctrl+R resume · Ctrl+L clear · F1 help",
+        "Shift+Tab modo · / cmds · @ archivos · Ctrl+R retomar · Ctrl+L limpiar · F1 ayuda",
+    ),
+    "tui_status_sandbox": ("sandbox: {state}", "sandbox: {state}"),
+    "tui_status_net": ("net: {state}", "red: {state}"),
+    "tui_status_on": ("on", "sí"),
+    "tui_status_off": ("off", "no"),
+    "tui_ctrl_c_again": (
+        "Press Ctrl+C again to exit, or type /exit.",
+        "Pulsa Ctrl+C otra vez para salir, o escribe /exit.",
+    ),
+    "tui_mode_changed": ("Permission mode: {mode}", "Modo de permisos: {mode}"),
+    "tui_turn_cancelled": (
+        "Turn cancelled and rolled back.",
+        "Turno cancelado y revertido.",
+    ),
+    "tui_welcome_chat": (
+        "TrinaxAI unified chat. Type directly, use / for commands or @ to attach workspace files.",
+        "Chat unificado de TrinaxAI. Escribe directamente, usa / para comandos o @ para adjuntar archivos.",
+    ),
+    "tui_welcome_agent": (
+        "TrinaxAI coding agent. Reads, edits and runs code with explicit approvals. Shift+Tab cycles permission mode.",
+        "Agente de código de TrinaxAI. Lee, edita y ejecuta código con aprobación explícita. Shift+Tab cambia el modo.",
+    ),
+    "tui_resumed_notice": (
+        "Resumed session '{name}' ({count} messages).",
+        "Sesión '{name}' retomada ({count} mensajes).",
+    ),
+    "tui_tool_running": ("running…", "ejecutando…"),
+    "tui_tool_expand_hint": ("Click or press Enter to expand details", "Haz clic o pulsa Enter para expandir"),
+    "tui_approval_allow_once": ("Allow once (y)", "Permitir una vez (y)"),
+    "tui_approval_allow_session": ("Allow for session (a)", "Permitir en esta sesión (a)"),
+    "tui_approval_reject": ("Reject (n)", "Rechazar (n)"),
+    "tui_approval_kind": ("Risk / kind: {kind}", "Riesgo / tipo: {kind}"),
+    "tui_approval_hint": (
+        "y allow once · a allow session · n or Esc reject",
+        "y permitir una vez · a permitir sesión · n o Esc rechazar",
+    ),
+    "tui_approval_hint_once": (
+        "y allow once · n or Esc reject",
+        "y permitir una vez · n o Esc rechazar",
+    ),
+    "tui_help_title": ("TrinaxAI TUI Help", "Ayuda de la TUI de TrinaxAI"),
+    "tui_help_shortcuts": (
+        "Enter          Send message\n"
+        "Shift+Enter    New line (or Ctrl+J)\n"
+        "Up / Down      Input history\n"
+        "Shift+Tab      Cycle permission mode\n"
+        "/              Slash command palette\n"
+        "@              Workspace file completion\n"
+        "Ctrl+R         Resume a saved session\n"
+        "Ctrl+L         Clear transcript\n"
+        "Esc / Ctrl+C   Cancel running turn (Ctrl+C twice quits)\n"
+        "F1 / ?         Toggle this help",
+        "Enter          Enviar mensaje\n"
+        "Shift+Enter    Nueva línea (o Ctrl+J)\n"
+        "Arriba / Abajo Historial de entrada\n"
+        "Shift+Tab      Cambiar modo de permisos\n"
+        "/              Paleta de comandos slash\n"
+        "@              Autocompletar archivos del workspace\n"
+        "Ctrl+R         Retomar una sesión guardada\n"
+        "Ctrl+L         Limpiar la conversación\n"
+        "Esc / Ctrl+C   Cancelar turno activo (Ctrl+C dos veces sale)\n"
+        "F1 / ?         Mostrar u ocultar esta ayuda",
+    ),
+    "tui_help_close": ("Press Esc or Enter to close", "Pulsa Esc o Enter para cerrar"),
+    "tui_resume_title": ("Resume a saved session", "Retomar una sesión guardada"),
+    "tui_resume_empty": ("No saved sessions found.", "No se encontraron sesiones guardadas."),
+    "tui_resume_hint": (
+        "Enter load session · Esc cancel",
+        "Enter cargar sesión · Esc cancelar",
+    ),
+    "tui_resume_turns": ("{turns} turns", "{turns} turnos"),
 }
 
 
@@ -862,6 +953,7 @@ def help_text(value: str, lang: str = "en") -> str:
         "With a task: print only the answer (text) or a JSON result object (json).": "Con una tarea: imprime solo la respuesta (text) o un objeto JSON de resultado (json).",
         "Resume the most recent agent session.": "Retomar la última sesión del agente.",
         "Resume a named agent session.": "Retomar una sesión del agente por nombre.",
+        "Use the classic line-based REPL instead of the full-screen TUI.": "Usar el REPL clásico basado en líneas en lugar de la TUI de pantalla completa.",
         "List all collections.": "Listar todas las colecciones.",
         "List files in a collection.": "Listar archivos de una colección.",
         "Show chunks for a file.": "Mostrar chunks de un archivo.",
