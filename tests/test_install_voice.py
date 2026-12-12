@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -19,6 +20,8 @@ BASE_LOCK = (ROOT / "requirements.lock").read_text(encoding="utf-8")
 
 
 def _bash(script: str, *args: str, env: dict[str, str] | None = None, cwd: Path = ROOT) -> str:
+    if os.name == "nt":
+        pytest.skip("the POSIX installers are exercised on Linux and macOS")
     environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(cwd), "NO_COLOR": "1"}
     environment.update(env or {})
     result = subprocess.run(
@@ -49,6 +52,8 @@ def _run_function(source: str, name: str, body: str, tmp_path: Path) -> subproce
         encoding="utf-8",
     )
     (tmp_path / "requirements-voice.lock").write_text("faster-whisper==1 --hash=sha256:00\n", encoding="utf-8")
+    if os.name == "nt":
+        pytest.skip("the POSIX installers are exercised on Linux and macOS")
     return subprocess.run(["bash", str(script)], cwd=tmp_path, capture_output=True, text=True, timeout=30, check=False)
 
 

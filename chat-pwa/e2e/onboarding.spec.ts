@@ -67,7 +67,7 @@ test.describe('first-run onboarding', () => {
       chat: localStorage.getItem('tc-models-chat'),
       fast: localStorage.getItem('tc-models-fast'),
     }));
-    expect(stored).toEqual({ done: 'true', nickname: 'Ana', chat: 'qwen3.5:4b', fast: 'qwen3.5:2b' });
+    expect(stored).toEqual({ done: 'true', nickname: 'Ana', chat: 'gemma4:e4b', fast: 'qwen3.5:2b' });
   });
 
   test('floats over the app background with the bare logo', async ({ page }) => {

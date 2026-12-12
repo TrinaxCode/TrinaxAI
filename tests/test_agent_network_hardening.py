@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import queue
 import socket
 import subprocess
@@ -159,6 +160,8 @@ def test_the_engine_asks_before_running_deep_research(monkeypatch, tmp_path: Pat
 
 @pytest.fixture
 def linux_sandbox(monkeypatch):
+    if os.name != "posix":
+        pytest.skip("the Linux bubblewrap sandbox only exists on POSIX hosts")
     available: set[str] = {"bwrap"}
     monkeypatch.setattr(agent_tools.shutil, "which", lambda name: f"/usr/bin/{name}" if name in available else None)
     real_exists = Path.exists

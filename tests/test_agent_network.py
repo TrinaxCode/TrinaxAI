@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 from pathlib import Path
 from typing import Any
@@ -445,6 +446,8 @@ def test_unsandboxed_opt_in_still_reports_itself(monkeypatch, tmp_path: Path) ->
 
 @pytest.fixture
 def fake_bwrap(monkeypatch):
+    if os.name != "posix":
+        pytest.skip("the Linux bubblewrap sandbox only exists on POSIX hosts")
     monkeypatch.setattr(agent_tools.shutil, "which", lambda name: "/usr/bin/bwrap" if name == "bwrap" else None)
     real_exists = Path.exists
     monkeypatch.setattr(Path, "exists", lambda path: True if str(path) == "/proc/self/ns/user" else real_exists(path))
