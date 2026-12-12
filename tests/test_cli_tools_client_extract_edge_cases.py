@@ -1691,9 +1691,11 @@ def test_chat_dispatch_research_and_repl_edges(monkeypatch: pytest.MonkeyPatch, 
     state = ChatState(workspace=str(tmp_path), thinking=False)
     assert chat_command._contains_images([{"role": "user", "images": []}]) is False
     assert chat_command._handle_cd("hello", state, ui) is False
-    monkeypatch.setattr(chat_command.shlex, "split", lambda _value: (_ for _ in ()).throw(ValueError("quote")))
+    monkeypatch.setattr(
+        chat_command.shlex, "split", lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("quote"))
+    )
     assert chat_command._handle_cd("cd '", state, ui) is True
-    monkeypatch.setattr(chat_command.shlex, "split", lambda _value: [])
+    monkeypatch.setattr(chat_command.shlex, "split", lambda *_args, **_kwargs: [])
     assert chat_command._handle_cd("cd", state, ui) is False
     monkeypatch.undo()
     assert chat_command._handle_cd("cd a b c", state, ui) is True
