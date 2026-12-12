@@ -567,7 +567,7 @@ configured_models() {
   local models
   models="$("${PYTHON_CMD[@]}" -m trinaxai.model_profiles --env-file "$ROOT/.env")" || return 1
   MODELS=()
-  while IFS= read -r model; do add_unique_model "$model"; done <<< "$models"
+  while IFS= read -r model; do add_unique_model "${model%$'\r'}"; done <<< "$models"
 }
 
 ensure_ollama_running() {
