@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import shlex
 import time
 import uuid
@@ -682,13 +683,21 @@ def _run_agent_turn(state: ChatState, client: Any, ui: Any, task: str, config: A
     return run_turn(state.agent_engine, ui, state.agent_messages, task, None)
 
 
+def _split_cd(command: str) -> list[str]:
+    """Split a ``cd`` line; on Windows backslashes are path separators, not escapes."""
+    if os.name != "nt":
+        return shlex.split(command)
+    parts = shlex.split(command, posix=False)
+    return [part[1:-1] if len(part) >= 2 and part[0] == part[-1] and part[0] in "\"'" else part for part in parts]
+
+
 def _handle_cd(user: str, state: ChatState, ui: Any) -> bool:
     """Change the session directory without sending the command to the model."""
     stripped = user.strip()
     if not stripped or stripped.split(maxsplit=1)[0] != "cd":
         return False
     try:
-        parts = shlex.split(stripped)
+        parts = _split_cd(stripped)
     except ValueError:
         ui.error(text("cd_invalid_quoting", getattr(ui, "language", "en")))
         return True

@@ -422,3 +422,13 @@ def test_cd_changes_session_workspace_and_resets_agent(tmp_path: Path) -> None:
     assert state.agent_engine is None
     assert state.agent_messages == []
     assert ui.successes[-1].endswith(str((tmp_path / "subdir").resolve()))
+
+
+def test_cd_keeps_windows_backslashes_and_strips_quotes(monkeypatch) -> None:
+    from trinaxai_cli.commands import chat as chat_command
+
+    monkeypatch.setattr(chat_command.os, "name", "nt")
+    assert chat_command._split_cd(r"cd C:\Users\ana\Project") == ["cd", r"C:\Users\ana\Project"]
+    assert chat_command._split_cd(r'cd "C:\My Files\x"') == ["cd", r"C:\My Files\x"]
+    monkeypatch.setattr(chat_command.os, "name", "posix")
+    assert chat_command._split_cd("cd 'a b'") == ["cd", "a b"]

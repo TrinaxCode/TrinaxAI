@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from subprocess import run
 
@@ -37,6 +38,7 @@ def test_hardware_thresholds(ram, vram, profile):
     assert select_profile(hardware) == profile
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX installer is exercised on Linux and macOS")
 def test_installer_accepts_workstation_profile():
     result = run(
         ["bash", "install.sh", "--profile", "128gb", "--dry-run"],

@@ -637,7 +637,7 @@ def test_header_shows_a_home_workspace_with_a_tilde(tmp_path, monkeypatch) -> No
 
     from trinaxai_cli.tui.app import TrinaxTUIApp
 
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     project = tmp_path / "Lighthouse"
     project.mkdir()
     app = SimpleNamespace(_workspace_path=lambda: project.resolve())
